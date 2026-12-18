@@ -9,12 +9,14 @@ import { won } from "@/domain/format";
 import { invoiceState } from "@/domain/invoiceMatch";
 import { invoiceDueOf, limitUsage } from "@/domain/limit";
 import { inputVat } from "@/domain/rules";
-import { balances, type PaymentKind } from "@/domain/settlement";
+import { balances, paymentHold, type PaymentKind } from "@/domain/settlement";
 import { matchesQuery } from "@/domain/tableTools";
 import type { Vehicle } from "@/domain/types";
 import { useErpStore } from "@/store/erpStore";
 
 const money = (value: number | null) => value === null ? "미확정" : value.toLocaleString("ko-KR") + "원";
+// 도난 차량은 매출이 '아직 안 정해진' 것이 아니라 생기지 않는다.
+const noSale = (v: Vehicle) => (v.lookup.result === "stolen" ? "선적 불가" : null);
 const button = "rounded-md border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-40";
 const primary = "rounded-md bg-teal-800 px-3 py-2 text-xs font-medium text-white hover:bg-teal-900 disabled:opacity-40";
 
@@ -43,8 +45,9 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
     const conditional = pending && approved.has(v.id);
     const state = invoiceState(v, vehicles);
     const b = balances(v);
+    const hold = paymentHold(v);
     const priority = state === "대조 보류" ? 0 : conditional ? 1 : pending ? 2 : b.complete ? 4 : 3;
-    return { v, b, state, conditional, priority, pending, vat: pending ? inputVat(v.purchase.amount) : 0 };
+    return { v, b, hold, state, conditional, priority, pending, vat: pending ? inputVat(v.purchase.amount) : 0 };
   }).sort((a, b) => a.priority - b.priority);
   type Row = typeof rows[number];
   const cards = [
@@ -58,6 +61,11 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
     { key: "issues", label: "대조 보류", items: rows.filter(r => r.state === "대조 보류") },
   ];
   const card = cards.find(c => c.key === filter);
+  // 미지급금 합계에는 남기되, 지금 지급하면 안 되는 금액을 따로 밝힌다.
+  const heldPayable = rows.filter(r => r.hold && r.b.payable > 0);
+  const heldNote = heldPayable.length
+    ? `지급 금지·보류 ${heldPayable.length}대 ${money(heldPayable.reduce((sum, r) => sum + r.b.payable, 0))} 포함`
+    : "";
   const tab = tabs.find(t => t.key === filter);
   const filtered = card ? rows.filter(card.includes) : tab?.items ?? rows;
   const visible = filtered.filter(r => matchesQuery(r.v, query));
@@ -111,6 +119,7 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
             className="rounded-lg border border-slate-200 bg-white p-4 text-left hover:border-teal-500 aria-pressed:border-teal-700 aria-pressed:bg-teal-50">
             <span className="flex justify-between gap-2 text-slate-600">{label}<span>{rows.filter(includes).length}대 ›</span></span>
             <strong className="mt-1 block text-xl">{money(rows.reduce((sum, r) => sum + value(r), 0))}</strong>
+            {key === "payable" && heldNote && <span className="mt-1 block text-xs text-red-700">⛔ {heldNote}</span>}
           </button>
         ))}
       </div>
@@ -154,14 +163,18 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
                 <tr><th className="p-3 text-left">차량 / 매입처</th><th className="px-2">미지급금</th><th className="px-2">미수금</th><th className="px-3">세금계산서</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {visible.map(({ v, state, b, conditional }) => (
+                {visible.map(({ v, state, b, hold, conditional }) => (
                   <tr key={v.id} onClick={() => { setSelected(v.id); notify(""); }} aria-selected={active?.v.id === v.id}
                     className="cursor-pointer hover:bg-slate-50 aria-selected:bg-teal-50 aria-selected:shadow-[inset_3px_0_0_#0f766e]">
                     <td className="px-3 py-2 text-left">
                       <button className="font-semibold hover:underline">{v.id} · {v.model}</button>
                       <div className="mt-0.5 text-slate-500">{v.purchase.counterpartyName}{conditional && <span className="ml-2 text-amber-800">조건부 승인</span>}</div>
                     </td>
-                    <td className="px-2">{money(b.payable)}</td><td className="px-2">{money(b.receivable)}</td>
+                    <td className="px-2">
+                      {money(b.payable)}
+                      {hold && b.payable > 0 && <div className="mt-0.5 font-semibold text-red-700">{hold.stop === "forbidden" ? "지급 금지" : "지급 보류"}</div>}
+                    </td>
+                    <td className="px-2">{noSale(v) ?? money(b.receivable)}</td>
                     <td className="px-3"><span className={state === "대조 보류" ? "font-semibold text-red-700" : state === "일치" ? "font-semibold text-teal-700" : "text-slate-600"}>{state}</span></td>
                   </tr>
                 ))}
@@ -218,7 +231,9 @@ function PaymentPanel({ v, preferReceipt, onRecorded }: {
 }) {
   const { role, recordPayment } = useErpStore();
   const b = balances(v);
-  const [kind, setKind] = useState<PaymentKind>(b.payable && !preferReceipt ? "paid" : "received");
+  const hold = paymentHold(v);
+  const canPay = b.payable > 0 && !hold;
+  const [kind, setKind] = useState<PaymentKind>(canPay && !preferReceipt ? "paid" : "received");
   const [input, setInput] = useState("");
   const paying = kind === "paid";
   const left = (paying ? b.payable : b.receivable) ?? 0;
@@ -235,10 +250,17 @@ function PaymentPanel({ v, preferReceipt, onRecorded }: {
         <thead className="text-slate-500"><tr><th></th><th>거래액</th><th>누계</th><th>잔액</th></tr></thead>
         <tbody>
           <tr><th className="py-1 text-left">지급</th><td>{money(v.purchase.amount)}</td><td>{money(b.paid)}</td><td className="font-semibold">{money(b.payable)}</td></tr>
-          <tr><th className="py-1 text-left">입금</th><td>{money(b.sale)}</td><td>{money(b.received)}</td><td className="font-semibold">{money(b.receivable)}</td></tr>
+          <tr><th className="py-1 text-left">입금</th><td>{noSale(v) ?? money(b.sale)}</td><td>{money(b.received)}</td><td className="font-semibold">{noSale(v) ?? money(b.receivable)}</td></tr>
         </tbody>
       </table>
-      {can(role, "recordPayment") && (b.payable > 0 || (b.receivable ?? 0) > 0) && (
+      {hold && (
+        <div role="alert" className="space-y-1 rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
+          <p className="font-semibold">⛔ {hold.title}</p>
+          <p>{hold.detail}</p>
+          {hold.notes.map(n => <p key={n}>· {n}</p>)}
+        </div>
+      )}
+      {can(role, "recordPayment") && (canPay || (b.receivable ?? 0) > 0) && (
         <form className="space-y-2 rounded-md bg-slate-50 p-3" onSubmit={e => {
           e.preventDefault();
           if (!valid) return;
@@ -246,12 +268,13 @@ function PaymentPanel({ v, preferReceipt, onRecorded }: {
           onRecorded(result.message);
           if (result.ok) {
             setInput("");
-            if (amount === left) setKind(paying ? "received" : "paid");
+            if (amount === left && (paying || canPay)) setKind(paying ? "received" : "paid");
           }
         }}>
           <div className="flex items-center gap-1">
             {(["paid", "received"] as const).map(k => (
-              <button key={k} type="button" aria-pressed={kind === k} disabled={!(k === "paid" ? b.payable : b.receivable)}
+              <button key={k} type="button" aria-pressed={kind === k} disabled={!(k === "paid" ? canPay : b.receivable)}
+                title={k === "paid" && hold ? hold.title : undefined}
                 className="rounded px-2.5 py-1.5 aria-pressed:bg-slate-900 aria-pressed:text-white disabled:opacity-40"
                 onClick={() => { setKind(k); setInput(""); }}>{k === "paid" ? "매입 지급" : "매출 입금"}</button>
             ))}

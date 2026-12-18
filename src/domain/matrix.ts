@@ -1,4 +1,4 @@
-import { evaluate } from "./rules";
+import { evaluate, inputVat } from "./rules";
 import type { ControlSettings, Evaluation, Issue, IssueCode, SaleType, Vehicle } from "./types";
 
 // 매입·매출 언밸런스 매트릭스 (기획안 4.2).
@@ -41,6 +41,7 @@ export interface MatrixItem {
   purchase: Issue[]; // 매입 쪽 이슈 (공제 보류·제외)
   sale: Issue[]; // 매출 유형 충돌
   domesticConfirmed: boolean; // 회계가 국내 매출로 확정 (충돌이 아니라 정리된 상태)
+  stolenHold: number; // 도난 차량: 증빙은 짝이 맞지만 매입 취소 예정이라 공제 보류한 매입세액 (부가세 마감과 같은 기준)
 }
 
 export interface MatrixLine {
@@ -57,6 +58,7 @@ export interface MatrixCell {
   purchaseAmount: number; // 공제 보류·제외 매입세액 합
   saleAmount: number; // 유형 충돌로 걸린 매출세액 합
   lines: MatrixLine[]; // 이슈 제목별 대수·금액
+  stolen: { count: number; amount: number }; // 그중 도난 차량. 칸 색은 바꾸지 않고 따로 밝힌다
   tone: CellTone;
 }
 
@@ -70,7 +72,7 @@ export function unbalanceMatrix(
   const cells: MatrixCell[] = [];
   for (const r of EVIDENCE_ROWS) {
     for (const c of SALE_COLUMNS) {
-      cells.push({ row: r.key, col: c.key, items: [], purchaseAmount: 0, saleAmount: 0, lines: [], tone: "ok" });
+      cells.push({ row: r.key, col: c.key, items: [], purchaseAmount: 0, saleAmount: 0, lines: [], stolen: { count: 0, amount: 0 }, tone: "ok" });
     }
   }
   const cellOf = (row: PurchaseEvidence, col: SaleType) => cells.find((x) => x.row === row && x.col === col)!;
@@ -82,6 +84,7 @@ export function unbalanceMatrix(
       purchase: e.issues.filter((i) => PURCHASE_SIDE.includes(i.code)),
       sale: e.issues.filter((i) => SALE_CONFLICT.includes(i.code)),
       domesticConfirmed: e.issues.some((i) => i.code === "DOMESTIC_SALE"),
+      stolenHold: v.lookup.result === "stolen" ? inputVat(v.purchase.amount) : 0,
     };
     cellOf(evidenceOf(v), v.sale.saleType).items.push(item);
   }
@@ -106,6 +109,8 @@ export function unbalanceMatrix(
     cell.lines = [...lines.values()].sort((a, b) => (a.side === b.side ? b.amount - a.amount : a.side === "sale" ? -1 : 1));
     cell.purchaseAmount = sum(cell.items.flatMap((it) => it.purchase));
     cell.saleAmount = sum(cell.items.flatMap((it) => it.sale));
+    const stolen = cell.items.filter((it) => it.stolenHold);
+    cell.stolen = { count: stolen.length, amount: stolen.reduce((a, it) => a + it.stolenHold, 0) };
     // 빨강 = 매입과 매출이 어긋남(유형 충돌), 주황 = 공제가 보류·제외된 차량이 있음, 초록 = 정상
     cell.tone = cell.items.some((it) => it.sale.length) ? "conflict" : cell.items.some((it) => it.purchase.length) ? "watch" : "ok";
   }

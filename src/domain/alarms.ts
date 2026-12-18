@@ -104,7 +104,7 @@ function lookupAlarm(
     return fromStages({
       id: `stolen:${v.id}`, kind: "stolen", risk: "stolenGoods", vehicleId: v.id,
       title: `${v.id} 도난 신고 차량`, amount: v.purchase.amount, ...done,
-      actionAt: { critical: "매입 확정과 선적 승인 잠금 · 누구도 해제할 수 없음" },
+      actionAt: { critical: "매입 확정·선적 승인·대금 지급 잠금 · 누구도 해제할 수 없음" },
     }, [{ date: checked, label: `${source} · 도난 신고 확인`, to: BOTH, level: "critical" }], today);
   }
   if (l.result === "seizure" || l.result === "mortgage") {
@@ -113,7 +113,7 @@ function lookupAlarm(
     return fromStages({
       id: `rights:${v.id}`, kind: "rights", risk: "stolenGoods", vehicleId: v.id,
       title: `${v.id} ${label} 미해소`, amount: v.purchase.amount, ...done,
-      actionAt: { critical: "선적 승인 잠금 · 해제 서류를 받고 재조회하면 풀림" },
+      actionAt: { critical: "선적 승인·대금 지급 보류 · 해제 서류를 받고 재조회하면 풀림" },
     }, [{ date: checked, label: `${source} · ${label} 1건 · 영업 담당, 회계 참조 (대금 지급 확인)`, to: BOTH, level: "critical" }], today);
   }
   if (l.result === "timeout") {
@@ -121,7 +121,7 @@ function lookupAlarm(
     return fromStages({
       id: `lookupFailed:${v.id}`, kind: "lookupFailed", risk: "stolenGoods", vehicleId: v.id,
       title: `${v.id} 압류·도난 조회 실패`, amount: v.purchase.amount, ...done,
-      actionAt: { warn: "결과 확인 전까지 승인 불가 · 관리자 승인으로도 넘길 수 없음", critical: "승인 불가 유지 · 재조회 필요" },
+      actionAt: { warn: "결과 확인 전까지 승인·지급 불가 · 관리자 승인으로도 넘길 수 없음", critical: "승인·지급 불가 유지 · 재조회 필요" },
     }, [
       { date: checked, label: `${source} · 응답 시간 초과`, to: ["sales"], level: "warn" },
       { date: addDays(checked, 1), label: "하루 넘게 미해결 · 회계에도 알림", to: BOTH, level: "critical" },

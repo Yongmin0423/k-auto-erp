@@ -382,13 +382,22 @@ describe("05 회계 숫자 카드: 금액 → 원거래 → 처리 후 변화", 
   const todo = (vs: ReturnType<typeof generate>, approvals: ReturnType<typeof condApprovals>) =>
     vs.filter((v) => needsAccounting(v, displayStatus(v, evaluate(v, settings, vs), approvals.find((a) => a.vehicleId === v.id)), approvals.find((a) => a.vehicleId === v.id))).length;
 
-  test("초기 카드 4개: 2억 2,265만(원 단위 222,654,548) / 6,000만 / 400만 / 2,106만", () => {
+  test("초기 카드 4개: 2억 2,025만(원 단위 220,254,548) / 6,000만 / 400만 / 2,106만", () => {
     const c = close(generate());
     expect(c.purchase.specialPending).toMatchObject({ count: 3, amount: 5_890_909 });
-    expect(card(c, "deductible").amount).toBe(222_654_548);
+    expect(card(c, "deductible")).toMatchObject({ amount: 220_254_548, count: 161 });
     expect(card(c, "pending")).toMatchObject({ amount: 60_000_000, count: 30 });
     expect(card(c, "excluded")).toMatchObject({ amount: 4_000_000, count: 4 });
     expect(card(c, "r2")).toMatchObject({ amount: 21_060_000, count: 12 });
+  });
+
+  test("도난 차량 2대는 세금계산서가 매칭돼 있어도 공제 보류, 압류·저당 차량은 공제 대상에 남는다", () => {
+    const c = close(generate());
+    // V-001 1,130만 원 → 1,027,273원, V-197 1,510만 원 → 1,372,727원
+    expect(c.purchase.stolenHold).toMatchObject({ count: 2, amount: 2_400_000, ids: ["V-001", "V-197"] });
+    const deductibleIds = c.lines.deductible.map((l) => l.id);
+    expect(deductibleIds).not.toContain("V-001");
+    expect(deductibleIds).toContain("V-013");
   });
 
   test("카드에서 펼친 원거래의 원 단위 합계 = 카드 금액", () => {
@@ -413,7 +422,7 @@ describe("05 회계 숫자 카드: 금액 → 원거래 → 처리 후 변화", 
     const c = close(vs, approvals);
     expect(limitUsage(vs, approvals, settings).available).toBe(3_000_000);
     expect(card(c, "pending")).toMatchObject({ amount: 58_000_000, count: 29 });
-    expect(card(c, "deductible").amount).toBe(224_654_548);
+    expect(card(c, "deductible").amount).toBe(222_254_548);
     expect(todo(vs, approvals)).toBe(8);
   });
 

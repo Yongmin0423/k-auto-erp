@@ -6,7 +6,7 @@ import { BASE_DOCS, OWNERSHIP_DOCS, ownerRequestBlock, ownershipChecklist } from
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { can, deniedMessage, PERMISSIONS, type Action, type Role } from "@/domain/permissions";
 import { limitUsage } from "@/domain/limit";
-import { balances } from "@/domain/settlement";
+import { balances, paymentHold } from "@/domain/settlement";
 import { evaluate } from "@/domain/rules";
 import { vatClose } from "@/domain/vatClose";
 import type { PurchaseForm } from "@/domain/intake";
@@ -261,6 +261,36 @@ test("대금은 회계만 잔액 범위 내에서 나누어 기록하며, 매입
   expect(available()).toBe(13_000_000);
   expect(close().purchase.pending.amount).toBe(60_000_000);
   expect(state().timeline.filter(t => t.action === "매출 입금")).toHaveLength(2);
+});
+
+test("도난·압류·조회 실패 차량은 매입 대금을 지급할 수 없고, 재조회로 이상이 없으면 풀린다", async () => {
+  state().setRole("accounting");
+  // 도난: 지급 금지, 선적할 수 없으니 미수금에서도 뺀다
+  expect(state().recordPayment("V-001", "paid", 1_000_000)).toMatchObject({ ok: false, message: expect.stringContaining("지급 금지") });
+  expect(balances(vehicle("V-001"))).toMatchObject({ payable: 11_300_000, receivable: null });
+  expect(state().recordPayment("V-001", "received", 1).ok).toBe(false);
+  // 이미 돈이 오간 도난 차량은 돌려받고 돌려줄 금액을 알려준다
+  expect(paymentHold(vehicle("V-197"))!.notes).toEqual([
+    "매입처에 이미 지급한 15,100,000원을 돌려받아야 합니다.",
+    "선적할 수 없어 바이어에게 받은 17,100,000원을 돌려줘야 합니다.",
+  ]);
+  // 조회 실패: 보류 → 재조회로 이상 없음이면 지급 가능. 매출 입금은 막지 않는다.
+  expect(paymentHold(vehicle("V-158"))!.stop).toBe("hold");
+  expect(state().recordPayment("V-158", "paid", 1).message).toContain("지급 보류");
+  state().setRole("sales"); // 재조회는 영업이 한다
+  vi.useFakeTimers();
+  try {
+    const pending = state().relookup("V-158");
+    await vi.advanceTimersByTimeAsync(800);
+    expect((await pending).ok).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+  state().setRole("accounting");
+  expect(paymentHold(vehicle("V-158"))).toBeNull();
+  // V-158은 시연 데이터에서 이미 전액 지급돼, 이제는 보류가 아니라 잔액 때문에 거절된다
+  expect(state().recordPayment("V-158", "paid", 1).message).toContain("잔액 0원 이내");
+  expect(paymentHold(vehicle("V-004"))).toBeNull();
 });
 
 test("매출 초안과 회계 확인 전에는 입금 불가, 확인된 국내 판매는 부가세를 포함한다", () => {
