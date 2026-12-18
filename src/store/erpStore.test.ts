@@ -638,6 +638,44 @@ test("권한 표에 없는 역할이 처리 함수를 직접 불러도 스토어
   }
 });
 
+// 차량 하나를 다루는 처리 함수를 없는 차량 ID로 직접 불러 본다.
+// 권한은 통과시키고(허용된 역할), 멈추거나 엉뚱한 업무 안내를 내지 않고 "찾을 수 없음"으로 끝나는지 확인한다.
+const MISSING = "V-999";
+const ON_VEHICLE: Partial<Record<Action, (s: Store) => unknown>> = {
+  relookup: (s) => s.relookup(MISSING),
+  uploadDoc: (s) => s.uploadDoc(MISSING, "자동차등록증"),
+  requestDocReplacement: (s) => s.requestDocReplacement(MISSING, "자동차등록증", "사본 흐림"),
+  requestOwnerReview: (s) => s.requestOwnerReview(MISSING, "2026-12-20"),
+  saveInvoice: (s) => s.saveInvoice(MISSING, { buyer: "X", buyerCountry: "UAE", invoiceVin: "", amountUsd: 1, saleType: "zeroRateExport" }, false),
+  loadDeclaration: (s) => s.loadDeclaration(MISSING),
+  fixSaleType: (s) => s.fixSaleType(MISSING),
+  claimDomestic: (s) => s.claimDomestic(MISSING, "국내 판매"),
+  requestInvoiceReview: (s) => s.reviewInvoice(MISSING, "request", "발행 불가"),
+  setShippedAt: (s) => s.setShippedAt(MISSING, "2026-12-17"),
+  verifyDoc: (s) => s.verifyDoc(MISSING, "자동차등록증"),
+  returnDoc: (s) => s.returnDoc(MISSING, "자동차등록증", "사본 흐림"),
+  confirmOwner: (s) => s.confirmOwner(MISSING),
+  rejectOwner: (s) => s.rejectOwner(MISSING, "위임장 서명 누락", "위임장"),
+  confirmDomestic: (s) => s.confirmDomestic(MISSING),
+  rejectDomestic: (s) => s.rejectDomestic(MISSING, "근거 부족"),
+  decideInvoiceReview: (s) => s.reviewInvoice(MISSING, "confirm"),
+  setManufacturedAt: (s) => s.setManufacturedAt(MISSING, "2020-01-01"),
+  recordPayment: (s) => s.recordPayment(MISSING, "paid", 1),
+};
+
+test("없는 차량 ID로 처리 함수를 불러도 멈추지 않고 '찾을 수 없음'을 돌려주며 상태는 그대로다", async () => {
+  for (const [action, call] of Object.entries(ON_VEHICLE) as [Action, (s: Store) => unknown][]) {
+    state().reset();
+    state().setRole(PERMISSIONS[action].roles[0]);
+    const before = state();
+    expect(await call(state()), action).toEqual({ ok: false, message: `차량 ${MISSING}을(를) 찾을 수 없습니다.` });
+    const after = state();
+    expect(after.vehicles, action).toBe(before.vehicles);
+    expect(after.timeline, action).toBe(before.timeline);
+    expect(after.lookingUp, action).toBe(before.lookingUp);
+  }
+});
+
 test("통제 설정은 회계만 바꾸고, 바꾼 사람과 전후 값이 설정 이력에 남는다", () => {
   expect(state().updateSettings({ teamLimit: 10_000_000 })).toEqual({ ok: false, message: "통제 설정 변경은(는) 회계만 할 수 있습니다." });
   expect(state().settings.teamLimit).toBe(50_000_000);
