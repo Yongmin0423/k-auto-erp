@@ -209,6 +209,8 @@ export default function VehicleWorkPage() {
     if (isAcc && openId) workArea.current?.scrollIntoView({ block: "nearest" });
   }, [isAcc, openId]);
   const openRow = rows.find((r) => r.v.id === openId);
+  // 상세 창이 열리면 표가 좁아진다. 상세에 다시 나오는 열(VIN·매입처·매출)을 접어 사유까지 한눈에 보이게 한다.
+  const compact = !!openRow;
   const conditionalCount = closeSets.conditionalCount;
   const allInvoices = filter === "invoiceOpen";
   const batchCount = allInvoices ? closeSets.invoiceOpen.size : filter === "accounting" ? conditionalCount : 0;
@@ -677,8 +679,8 @@ export default function VehicleWorkPage() {
                 {isAcc && <th className="px-3 py-2 text-left font-normal whitespace-nowrap">처리할 업무</th>}
                 <th className="px-2 py-2 text-left font-normal whitespace-nowrap">{isAcc ? "선적 상태" : "상태"}</th>
                 <th className="px-2 py-2 text-left font-normal">차량</th>
-                {!isAcc && <th className="px-2 py-2 text-left font-normal">VIN</th>}
-                <th className="px-2 py-2 text-left font-normal">매입처</th>
+                {!isAcc && !compact && <th className="px-2 py-2 text-left font-normal">VIN</th>}
+                {!compact && <th className="px-2 py-2 text-left font-normal">매입처</th>}
                 <th className="px-2 py-2 text-right font-normal">
                   <button
                     onClick={() => toggleSort("amount")}
@@ -693,7 +695,7 @@ export default function VehicleWorkPage() {
                   </button>
                 </th>
                 {!isAcc && <th className="px-2 py-2 text-left font-normal">조회</th>}
-                <th className="px-2 py-2 text-left font-normal">매출</th>
+                {!compact && <th className="px-2 py-2 text-left font-normal">매출</th>}
                 {isAcc ? (
                   <th className="px-2 py-2 text-left font-normal">
                     <button
@@ -781,14 +783,16 @@ export default function VehicleWorkPage() {
                         </span>
                       )}
                     </td>
-                    {!isAcc && (
+                    {!isAcc && !compact && (
                       <td title={r.v.vin} className="px-2 py-2 font-mono text-xs whitespace-nowrap">
                         …{r.v.vin.slice(-8)}
                       </td>
                     )}
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      {r.v.purchase.counterpartyName}
-                    </td>
+                    {!compact && (
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        {r.v.purchase.counterpartyName}
+                      </td>
+                    )}
                     <td className="px-2 py-2 text-right whitespace-nowrap">
                       {won(r.v.purchase.amount)}
                     </td>
@@ -799,6 +803,7 @@ export default function VehicleWorkPage() {
                         {LOOKUP_LABEL[r.v.lookup.result]}
                       </td>
                     )}
+                    {!compact && (
                     <td
                       className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" && !r.v.sale.domesticClaim ? "text-red-700" : "text-slate-600"}`}
                     >
@@ -810,6 +815,7 @@ export default function VehicleWorkPage() {
                             ? r.v.sale.domesticClaim.confirmedAt ? "국내 매출 확정" : "국내 판매 검토 중"
                             : SALE_TYPE_LABEL[r.v.sale.saleType]}
                     </td>
+                    )}
                     {isAcc ? (
                       <td className="px-2 py-2 text-xs whitespace-nowrap">
                         {r.focus.label}
