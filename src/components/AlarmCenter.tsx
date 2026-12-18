@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   alarms as computeAlarms,
   escalatedFrom,
@@ -40,27 +40,44 @@ const LEVEL_STYLE: Record<AlarmLevel, { icon: string; badge: string; card: strin
 
 const roles = (rs: Role[]) => rs.map((r) => ROLE_LABEL[r]).join("·");
 
-// 상단 🔔: 지금 역할이 받아야 하는데 아직 확인하지 않은 알람 수
+// 상단 🔔: 지금 역할이 받아야 하는데 아직 확인하지 않은 알람 수.
+// 누르면 SAP·Oracle·Odoo처럼 🔔 아래로 요약 드롭다운이 펼쳐지고, [전체 보기]에서 상세 패널(단계 이력·해소됨)을 연다.
+// 배너·통제 설정의 "알람 센터에서 보기"는 바로 전체 보기를 연다.
 export function AlarmBell() {
-  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"closed" | "dropdown" | "full">("closed");
   const list = useAlarms();
   const role = useErpStore((s) => s.role);
   const acks = useErpStore((s) => s.alarmAcks);
   const pending = unacknowledged(list, acks, role);
   const critical = pending.some((a) => a.level === "critical");
+  const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = () => setView("full");
     window.addEventListener(OPEN_ALARMS, onOpen);
     return () => window.removeEventListener(OPEN_ALARMS, onOpen);
   }, []);
 
+  // 드롭다운은 바깥을 누르거나 Esc로 닫는다
+  useEffect(() => {
+    if (view !== "dropdown") return;
+    const onDown = (e: MouseEvent) => wrap.current && !wrap.current.contains(e.target as Node) && setView("closed");
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setView("closed");
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [view]);
+
   return (
-    <>
+    <div ref={wrap} className="relative">
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => setView(view === "dropdown" ? "closed" : "dropdown")}
         aria-label={`알람 센터 · ${ROLE_LABEL[role]} 확인 대기 ${pending.length}건`}
-        className="relative rounded border border-slate-200 px-2.5 py-1 hover:bg-slate-100"
+        aria-expanded={view === "dropdown"}
+        className={`rounded border px-2.5 py-1 hover:bg-slate-100 ${view === "dropdown" ? "border-slate-400 bg-slate-100" : "border-slate-200"}`}
       >
         🔔 알람
         {pending.length > 0 && (
@@ -69,8 +86,119 @@ export function AlarmBell() {
           </span>
         )}
       </button>
-      {open && <AlarmPanel list={list} onClose={() => setOpen(false)} />}
-    </>
+      {view === "dropdown" && <AlarmDropdown list={list} onClose={() => setView("closed")} onShowAll={() => setView("full")} />}
+      {view === "full" && <AlarmPanel list={list} onClose={() => setView("closed")} />}
+    </div>
+  );
+}
+
+const LEVELS: AlarmLevel[] = ["critical", "warn", "info"];
+const PER_LEVEL = 5; // 단계마다 드롭다운에 보이는 줄 수. 나머지는 전체 보기에서
+
+// 요약 드롭다운: 내 역할이 받는 열린 알람만, 멈춤 → 임박 → 안내 순으로 한 줄씩
+function AlarmDropdown({ list, onClose, onShowAll }: { list: Alarm[]; onClose: () => void; onShowAll: () => void }) {
+  const role = useErpStore((s) => s.role);
+  const acks = useErpStore((s) => s.alarmAcks);
+  const mine = list.filter((a) => !a.resolvedAt && a.to.includes(role));
+  const resolved = list.filter((a) => a.resolvedAt && a.to.includes(role)).length;
+  const pending = unacknowledged(list, acks, role).length;
+
+  return (
+    <div
+      role="dialog"
+      aria-label="알람 요약"
+      className="absolute right-0 top-full z-50 mt-2 flex max-h-[75vh] w-[440px] flex-col rounded-lg border border-slate-200 bg-white text-left shadow-xl"
+    >
+      <div className="border-b border-slate-200 px-4 py-3">
+        <div className="flex items-baseline justify-between">
+          <span className="font-semibold">알람</span>
+          <span className="text-xs text-slate-500">{ROLE_LABEL[role]} 확인 대기 {pending}건</span>
+        </div>
+        <div className="mt-2 flex gap-1.5 text-xs">
+          {LEVELS.map((l) => (
+            <span key={l} className={`rounded px-2 py-1 ${LEVEL_STYLE[l].badge}`}>
+              {LEVEL_STYLE[l].icon} {LEVEL_LABEL[l]} {mine.filter((a) => a.level === l).length}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto py-1">
+        {mine.length === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">{ROLE_LABEL[role]}이 받을 열린 알람이 없습니다.</p>}
+        {LEVELS.map((l) => {
+          const rows = groups(mine.filter((a) => a.level === l));
+          if (!rows.length) return null;
+          const shown = rows.slice(0, PER_LEVEL);
+          const rest = rows.slice(PER_LEVEL).reduce((n, g) => n + g.items.length, 0);
+          return (
+            <section key={l} className="py-1">
+              <h3 className="px-4 pb-1 pt-2 text-xs font-medium text-slate-500">{LEVEL_STYLE[l].icon} {LEVEL_LABEL[l]}</h3>
+              <ul>
+                {shown.map((g) => (g.items.length >= 3
+                  ? <GroupRow key={g.key} items={g.items} onShowAll={onShowAll} />
+                  : g.items.map((a) => <AlarmRow key={a.id} a={a} onNavigate={onClose} />)))}
+              </ul>
+              {rest > 0 && (
+                <button onClick={onShowAll} className="px-4 py-1 text-xs text-slate-500 hover:underline">+ {rest}건 더 · 전체 보기에서</button>
+              )}
+            </section>
+          );
+        })}
+      </div>
+
+      <button
+        onClick={onShowAll}
+        className="border-t border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+      >
+        전체 보기 · 단계 이력과 해소됨 {resolved}건 →
+      </button>
+    </div>
+  );
+}
+
+function AlarmRow({ a, onNavigate }: { a: Alarm; onNavigate: () => void }) {
+  const role = useErpStore((s) => s.role);
+  const acks = useErpStore((s) => s.alarmAcks);
+  const acknowledge = useErpStore((s) => s.acknowledgeAlarm);
+  const acked = acks.some((x) => x.key === a.key && x.role === role);
+  const title = a.vehicleId ? (
+    <Link href={`/?vehicle=${a.vehicleId}`} onClick={onNavigate} className="hover:underline">{a.title}</Link>
+  ) : a.kind === "filingDue" ? (
+    <Link href="/control" onClick={onNavigate} className="hover:underline">{a.title}</Link>
+  ) : a.title;
+  return (
+    <li className={`flex items-start gap-2 px-4 py-1.5 text-sm hover:bg-slate-50 ${acked ? "text-slate-500" : ""}`}>
+      <span className="mt-0.5 shrink-0 text-xs">{acked ? "·" : "●"}</span>
+      <div className="min-w-0 flex-1">
+        <div className={`truncate ${acked ? "" : "font-medium"}`}>{title}</div>
+        {a.action && <div className="truncate text-xs text-slate-500">{a.action}</div>}
+      </div>
+      {acked ? (
+        <span className="shrink-0 text-xs text-slate-400">확인함</span>
+      ) : (
+        <button onClick={() => acknowledge(a.key, a.title, a.vehicleId)} className="shrink-0 rounded border border-slate-300 px-1.5 py-0.5 text-xs hover:bg-slate-100">
+          확인
+        </button>
+      )}
+    </li>
+  );
+}
+
+function GroupRow({ items, onShowAll }: { items: Alarm[]; onShowAll: () => void }) {
+  const role = useErpStore((s) => s.role);
+  const acks = useErpStore((s) => s.alarmAcks);
+  const waiting = items.filter((a) => !acks.some((x) => x.key === a.key && x.role === role)).length;
+  return (
+    <li>
+      <button onClick={onShowAll} className="flex w-full items-start gap-2 px-4 py-1.5 text-left text-sm hover:bg-slate-50">
+        <span className="mt-0.5 shrink-0 text-xs">{waiting ? "●" : "·"}</span>
+        <div className="min-w-0 flex-1">
+          <div className={waiting ? "font-medium" : "text-slate-500"}>{groupTitle(items)}</div>
+          <div className="truncate text-xs text-slate-500">{items.map((a) => a.vehicleId).filter(Boolean).join(", ")}</div>
+        </div>
+        <span className="shrink-0 text-xs text-slate-400">{waiting ? `미확인 ${waiting}` : "확인함"} ›</span>
+      </button>
+    </li>
   );
 }
 
@@ -177,6 +305,8 @@ function groups(list: Alarm[]) {
 const GROUP_TITLE: Record<Alarm["kind"], string> = {
   stolen: "도난 신고 차량",
   rights: "압류·저당 미해소",
+  lookupFailed: "압류·도난 조회 실패",
+  blocked: "그 밖의 선적 차단",
   invoiceDue: "세금계산서 수취 기한",
   loadDue: "적재 기한",
   limitLow: "한도 잔여",

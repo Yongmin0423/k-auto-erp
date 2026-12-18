@@ -44,7 +44,6 @@ export function AppHeader() {
         </nav>
 
         <div className="ml-auto flex flex-wrap items-center gap-3 text-sm">
-          <AlarmBell />
           <div className="flex items-center gap-1 rounded-md border border-slate-200 p-0.5">
             <span className="px-2 text-xs text-slate-500">역할</span>
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
@@ -89,6 +88,8 @@ export function AppHeader() {
           >
             시연 데이터 초기화
           </button>
+          {/* 알람은 SAP·Oracle·Dynamics·Odoo처럼 헤더 맨 오른쪽에 둔다 */}
+          <AlarmBell />
         </div>
       </div>
     </header>

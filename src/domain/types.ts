@@ -65,7 +65,8 @@ export interface Vehicle {
     documents: DocItem[];
   };
 
-  lookup: { result: LookupResult; checkedAt: string; source: string };
+  // previous: 재조회로 결과가 바뀌었을 때 직전 결과. 알람 센터가 '언제 무엇이 풀렸는지'를 남기는 데 쓴다.
+  lookup: { result: LookupResult; checkedAt: string; source: string; previous?: { result: LookupResult; checkedAt: string } };
 
   sale: {
     buyer: string;

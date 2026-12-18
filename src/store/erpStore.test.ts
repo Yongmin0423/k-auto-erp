@@ -573,8 +573,11 @@ test("재조회는 결과를 돌려주고, 조회 실패는 이상 없음으로 
     };
     expect(await run(timeout)).toEqual({ ok: true, message: `${timeout} 재조회 결과: 이상 없음` });
     expect(vehicle(timeout).lookup.result).toBe("clear");
+    // 결과가 바뀌면 직전 조회를 남긴다 (알람 해소 기록용). 바뀌지 않으면 남기지 않는다.
+    expect(vehicle(timeout).lookup.previous).toEqual({ result: "timeout", checkedAt: "2026-12-17 09:12" });
     expect(await run(stolen)).toEqual({ ok: true, message: `${stolen} 재조회 결과: 변동 없음 (차단 유지)` });
     expect(ship(stolen)).toBe("blocked");
+    expect(vehicle(stolen).lookup.previous).toBeUndefined();
     expect(state().lookingUp).toEqual([]);
 
     // 기다리는 사이 초기화하면 조회는 취소로 끝난다

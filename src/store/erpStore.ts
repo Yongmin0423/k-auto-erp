@@ -185,7 +185,8 @@ export const useErpStore = create<ErpState>()(
           // 기다리는 사이 시연 데이터를 초기화하면 조회 대상이 사라진다.
           if (!before || !get().lookingUp.includes(id)) return { ok: false, message: "재조회가 취소되었습니다." };
           const result = before.lookup.result === "timeout" ? "clear" : before.lookup.result;
-          patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today) } }));
+          const previous = result !== before.lookup.result ? { result: before.lookup.result, checkedAt: before.lookup.checkedAt } : before.lookup.previous;
+          patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today), previous } }));
           set((s) => ({ lookingUp: s.lookingUp.filter((x) => x !== id) }));
           const summary = result === "clear" ? "이상 없음" : "변동 없음 (차단 유지)";
           log("재조회", id, `결과: ${summary}`);

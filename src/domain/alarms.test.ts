@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { generate } from "@/data/generate";
+import { exceptionSamples } from "@/data/exceptions";
+import { displayStatus } from "./board";
+import { evaluate } from "./rules";
 import { alarms, escalatedFrom, unacknowledged, type AlarmInput } from "./alarms";
 import { DEFAULT_SETTINGS } from "./checklist";
 import type { Approval } from "./types";
@@ -13,13 +16,20 @@ const conditional = (vehicleId: string): Approval =>
 const find = (list: ReturnType<typeof alarms>, id: string) => list.find((a) => a.id === id);
 
 describe("알람 센터: 사실과 기준일로 계산한다", () => {
-  test("시작 시점: 도난은 즉시 영업·회계, 압류·저당은 영업, 명의 검토 요청은 회계에 간다", () => {
+  test("시작 시점: 도난·압류·저당은 즉시 영업·회계(멈춤), 조회 실패는 영업, 명의 검토 요청은 회계에 간다", () => {
     const list = alarms(input());
     const stolen = list.filter((a) => a.kind === "stolen");
     expect(stolen.map((a) => a.vehicleId).sort()).toEqual(["V-001", "V-197"]);
     expect(stolen[0]).toMatchObject({ level: "critical", to: ["sales", "accounting"] });
     expect(stolen[0].action).toContain("누구도 해제할 수 없음");
-    expect(list.filter((a) => a.kind === "rights")).toHaveLength(8);
+    // 압류·저당은 영업 담당이지만 대금 지급과 걸리므로 회계도 처음부터 받는다
+    const rights = list.filter((a) => a.kind === "rights");
+    expect(rights).toHaveLength(8);
+    expect(rights.every((a) => a.level === "critical" && a.to.join() === "sales,accounting")).toBe(true);
+    // 조회 실패는 영업에게 바로
+    expect(list.filter((a) => a.kind === "lookupFailed").map((a) => [a.vehicleId, a.level, a.to])).toEqual([
+      ["V-158", "warn", ["sales"]], ["V-193", "warn", ["sales"]],
+    ]);
     expect(list.filter((a) => a.kind === "reviewResponse").map((a) => [a.vehicleId, a.level, a.to])).toEqual([
       ["V-156", "info", ["accounting"]], ["V-159", "info", ["accounting"]],
     ]);
@@ -90,5 +100,54 @@ describe("알람 센터: 사실과 기준일로 계산한다", () => {
 
     const critical = alarms(input({ approvals, today: "2027-01-12" }));
     expect(unacknowledged(critical, acks, "accounting").some((a) => a.id === "invoiceDue:V-007")).toBe(true);
+  });
+
+  test("조회 실패가 하루 넘게 풀리지 않으면 회계에도 알리고, 재조회로 풀리면 해소 기록이 남는다", () => {
+    expect(find(alarms(input({ today: "2026-12-18" })), "lookupFailed:V-158")).toMatchObject({ level: "critical", to: ["sales", "accounting"] });
+
+    const vehicles = generate();
+    const v = vehicles.find((x) => x.id === "V-158")!;
+    v.lookup = { ...v.lookup, result: "clear", checkedAt: "2026-12-17 11:00", previous: { result: "timeout", checkedAt: "2026-12-17 09:12" } };
+    const a = find(alarms(input({ vehicles, today: "2026-12-20" })), "lookupFailed:V-158")!;
+    expect(a).toMatchObject({ resolvedAt: "2026-12-17 11:00", resolution: "재조회 결과: 이상 없음", level: "warn" });
+  });
+
+  test("압류가 재조회로 풀리면 해소로 남고, 다른 위험으로 바뀌면 새 알람이 열린다", () => {
+    const vehicles = generate();
+    const v = vehicles.find((x) => x.id === "V-013")!;
+    const before = v.lookup.result;
+    v.lookup = { ...v.lookup, result: "clear", checkedAt: "2026-12-18 10:00", previous: { result: before, checkedAt: "2026-12-17 09:12" } };
+    expect(find(alarms(input({ vehicles, today: "2026-12-18" })), "rights:V-013")).toMatchObject({ resolvedAt: "2026-12-18 10:00" });
+
+    v.lookup = { ...v.lookup, result: "stolen" };
+    const list = alarms(input({ vehicles, today: "2026-12-18" }));
+    expect(find(list, "rights:V-013")?.resolution).toBe("재조회 결과: 도난 신고");
+    expect(find(list, "stolen:V-013")?.resolvedAt).toBeUndefined();
+  });
+
+  test("명의 검토를 회계가 반려해도 응답한 것이므로 해소로 남는다", () => {
+    const vehicles = generate();
+    const r = vehicles.find((x) => x.id === "V-159")!.purchase.ownerReview!;
+    r.rejectedReason = "위임장 인감 불일치";
+    r.rejectedAt = "2026-12-17 15:00";
+    r.rejectedDoc = "위임장";
+    const timeline = [{ id: 1, vehicleId: "V-159", at: "2026-12-17 15:00", role: "회계", action: "명의 확인 반려", detail: "위임장 · 위임장 인감 불일치" }];
+    const a = find(alarms(input({ vehicles, timeline, today: "2026-12-18" })), "reviewResponse:V-159")!;
+    expect(a).toMatchObject({ resolvedAt: "2026-12-17 15:00", resolution: "회계 명의 확인 반려 · 위임장 인감 불일치", level: "info" });
+  });
+
+  test("표의 '선적 차단' 차량과 알람의 빨강(멈춤) 차단 알람은 같은 차량이다 (검증 예외 샘플 포함)", () => {
+    const vehicles = [...generate(), ...exceptionSamples()];
+    const boardBlocked = vehicles.filter((v) => displayStatus(v, evaluate(v, settings, vehicles)) === "blocked").map((v) => v.id).sort();
+    const list = alarms(input({ vehicles }));
+    const alarmBlocked = list
+      .filter((a) => !a.resolvedAt && a.level === "critical" && ["stolen", "rights", "blocked"].includes(a.kind))
+      .map((a) => a.vehicleId!).sort();
+    expect(boardBlocked.length).toBeGreaterThan(10);
+    expect(alarmBlocked).toEqual(boardBlocked);
+    // 차단 알람은 고칠 사람과 회계에게 가고, 해결 방법을 자동 조치에 함께 보여준다
+    const extra = list.find((a) => a.kind === "blocked")!;
+    expect(extra.to).toContain("accounting");
+    expect(extra.action).toMatch(/^선적 승인 잠금 · /);
   });
 });
