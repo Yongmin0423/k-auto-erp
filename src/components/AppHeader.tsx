@@ -7,9 +7,9 @@ import { ROLE_LABEL, type Role } from "@/domain/permissions";
 import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
 const NAV = [
-  { href: "/", label: "① 차량 작업", hint: "차량 단위 · 모든 역할" },
-  { href: "/settlement", label: "② 정산 관리", hint: "대금 기록과 증빙 대사" },
-  { href: "/control", label: "③ 신고·통제", hint: "회사 단위 · 수정은 회계만" },
+  { href: "/", label: "차량 작업", hint: "차량 단위 · 모든 역할" },
+  { href: "/settlement", label: "정산 관리", hint: "대금 기록과 증빙 대사" },
+  { href: "/control", label: "신고·통제", hint: "회사 단위 · 수정은 회계만" },
 ];
 
 export function AppHeader() {

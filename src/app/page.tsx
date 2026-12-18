@@ -103,7 +103,7 @@ function AccountingAction({ row, open }: { row: Row; open: () => void }) {
   );
 }
 
-// ① 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
+// 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
 // 알람 센터의 [차량 열기]처럼 다른 곳에서 /?vehicle=V-007로 들어오면 그 차량 상세를 연다.
 // 연 뒤에는 주소에서 지워, 같은 차량을 다시 열어도 동작하게 한다.
 function OpenFromQuery({ open }: { open: (id: string) => void }) {

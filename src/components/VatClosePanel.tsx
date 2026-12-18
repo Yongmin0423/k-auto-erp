@@ -16,7 +16,7 @@ const CARD_TONE: Record<CardKey, string> = {
   r2: "text-red-700",
 };
 
-// ③ 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
+// 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
 export function VatClosePanel() {
   const vehicles = useErpStore((s) => s.vehicles);
   const approvals = useErpStore((s) => s.approvals);
@@ -29,7 +29,7 @@ export function VatClosePanel() {
   const { sales, purchase } = c;
   const { rows } = useBoard();
 
-  // 금액 → 원거래 → 차량 상세. 차량을 찾으러 ① 화면으로 돌아가지 않는다.
+  // 금액 → 원거래 → 차량 상세. 차량을 찾으러 차량 작업 화면으로 돌아가지 않는다.
   const [card, setCard] = useState<CardKey | null>(null);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
@@ -146,7 +146,7 @@ export function VatClosePanel() {
         <div className="mb-3 flex items-baseline justify-between">
           <h3 className="font-medium">마감 전 남은 일</h3>
           <Link href="/" className="text-xs text-slate-600 underline">
-            ① 차량 작업에서 처리 →
+            차량 작업에서 처리 →
           </Link>
         </div>
         <ul className="space-y-3">
@@ -159,7 +159,7 @@ export function VatClosePanel() {
                 </div>
                 {t.key === "invoice" && t.ids.length > 0 && (
                   <Link href="/settlement?view=invoices" className="my-1 inline-block rounded-md bg-teal-800 px-3 py-1.5 text-xs font-medium text-white">
-                    ② 정산 관리에서 {t.ids.length}대 대사하기 →
+                    정산 관리에서 {t.ids.length}대 대사하기 →
                   </Link>
                 )}
                 <div className="text-xs text-slate-500">{t.hint}</div>

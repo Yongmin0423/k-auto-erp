@@ -16,7 +16,7 @@ const FIELD_LABEL: Record<string, string> = {
   reviewResponseHours: "회계 검토 응답 기한(시간)",
 };
 
-// ③ 신고·통제 화면: 회사 단위. 부가세 마감(신고 기간 단위 점검), 매입·매출 대조(매트릭스), 회사 규칙(통제 설정)
+// 신고·통제 화면: 회사 단위. 부가세 마감(신고 기간 단위 점검), 매입·매출 대조(매트릭스), 회사 규칙(통제 설정)
 export default function ControlPage() {
   const [tab, setTab] = useState<"close" | "matrix" | "settings">("close");
   const { role, settings, settingsLog, updateSettings } = useErpStore();
