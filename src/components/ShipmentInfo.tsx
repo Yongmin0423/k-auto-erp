@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { can } from "@/domain/permissions";
 import { dday } from "@/domain/format";
 import { CURRENT_TAX_PERIOD, shipPhase } from "@/domain/shipment";
 import { useErpStore } from "@/store/erpStore";
@@ -52,7 +53,7 @@ export function ShipmentInfo({ r, notify }: { r: Row; notify: (m: string) => voi
       <section className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
         <div className="font-medium">🚢 B/L {p.blNo} 연결 · 선적일 미입력</div>
         <p className="mt-1 text-xs">포워더 파일에 본선 적재일이 비어 있습니다. 직수출의 공급시기는 선적일이라, 날짜가 없으면 어느 신고 기간에 넣을지 정할 수 없습니다.</p>
-        {role === "sales" && (
+        {can(role, "setShippedAt") && (
           <div className="mt-2 flex items-center gap-2 text-xs">
             <span>B/L 원본의 본선 적재일</span>
             <input type="date" value={date} min={r.v.exportDeclaration.acceptedAt} max={today} onChange={(e) => setDate(e.target.value)} className="rounded border border-amber-300 bg-white px-2 py-1" />

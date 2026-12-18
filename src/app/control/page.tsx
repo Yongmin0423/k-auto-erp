@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { can } from "@/domain/permissions";
 import { useBoard } from "@/components/useBoard";
 import { VatClosePanel } from "@/components/VatClosePanel";
 import { COUNTERPARTY_LABEL, INVOICE_COUNTERPARTIES } from "@/domain/checklist";
@@ -18,7 +19,8 @@ export default function ControlPage() {
   const [tab, setTab] = useState<"close" | "settings">("close");
   const { role, settings, settingsLog, updateSettings } = useErpStore();
   const { counts } = useBoard();
-  const canEdit = role === "accounting";
+  // 한도·허용 매입처 같은 통제 기준은 회계만 바꾼다. 영업에게는 같은 화면을 읽기 전용으로 보여준다.
+  const canEdit = can(role, "updateSettings");
 
   const toggleType = (t: (typeof INVOICE_COUNTERPARTIES)[number]) => {
     const next = settings.pendingInvoiceTypes.includes(t)

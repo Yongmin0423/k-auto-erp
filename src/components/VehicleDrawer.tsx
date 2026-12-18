@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { can } from "@/domain/permissions";
 import { activeOwnerReview, ownerRequestBlock, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
@@ -184,7 +185,7 @@ export function VehicleDrawer({
             <h3 className="font-medium">특례 판정 대기</h3>
             <p>확인 필요 · {pendingReasons.join(", ")}</p>
             <p className="text-xs">근거가 갖춰질 때까지 공제 대상액에서 보류합니다.</p>
-            {needsManufactureDate(v) && role === "accounting" && (
+            {needsManufactureDate(v) && can(role, "setManufacturedAt") && (
               <div className="flex items-center gap-2 text-xs">
                 <label>등록증 제작일 <input className="rounded border bg-white p-1" type="date" max={v.purchase.purchasedAt}
                   value={date} onChange={(e) => setDate(e.target.value)} /></label>
@@ -207,7 +208,7 @@ export function VehicleDrawer({
           />
         ))}
 
-        {role === "accounting" && !v.sample && (
+        {can(role, "recordPayment") && !v.sample && (
           <Link className="block text-sm font-medium text-teal-800 underline underline-offset-2"
             href={`/settlement?vehicle=${v.id}${v.purchase.taxInvoice === "pending" ? "&view=invoices" : ""}`}>
             {v.id} 지급·입금 및 증빙 정산 →
@@ -437,7 +438,6 @@ function IssueCard({
     (issue.code === "INVOICE_REVIEW" && row.rejected?.what === "발행 불가 확인") ||
     (issue.code === "OWNER_MISMATCH" && row.rejected?.what === "명의 확인") ||
     (issue.code === "R2" && row.rejected?.what === "국내 판매 정정");
-  const isOwner = (r: Role) => role === r;
   const notMine = (who: string) => (
     <span className="text-xs text-slate-500">
       → {who}이(가) 처리합니다. 상단에서 역할을 바꿔 보세요.
@@ -450,7 +450,7 @@ function IssueCard({
     issue.code === "RIGHTS" ||
     issue.code === "STOLEN"
   ) {
-    actions = isOwner("sales") ? (
+    actions = can(role, "relookup") ? (
       <button
         disabled={busy}
         onClick={() => relookup(v.id)}
@@ -480,7 +480,8 @@ function IssueCard({
             </div>
           ))}
         </div>
-        {isOwner("sales") ? (
+        {/* 영세율 수정과 국내 판매 정정은 둘 다 영업 업무다 */}
+        {can(role, "fixSaleType") ? (
           <div className="flex flex-wrap gap-2">
             <button
               disabled={!canZeroRate}
@@ -506,7 +507,7 @@ function IssueCard({
         ) : (
           notMine("영업")
         )}
-        {!canZeroRate && isOwner("sales") && (
+        {!canZeroRate && can(role, "fixSaleType") && (
           <div className="text-xs text-red-700">
             관세사에 수출신고 정정을 요청하고, 정정 결과가 오면 다시 검증합니다.
           </div>
@@ -517,7 +518,7 @@ function IssueCard({
     const primary = "rounded bg-slate-900 px-3 py-1 text-white";
     const secondary = "rounded border border-slate-300 bg-white px-3 py-1";
     if (role !== issue.owner) actions = notMine(issue.owner === "accounting" ? "회계" : "영업");
-    else if (role === "accounting") actions = (
+    else if (can(role, "decideInvoiceReview")) actions = (
       <>
         <button className={primary} onClick={() => notify(reviewInvoice(v.id, "confirm").message)}>확인 후 공제 제외</button>
         <button className={secondary} onClick={() => setAsk("rejectInvoice")}>반려</button>
@@ -531,7 +532,7 @@ function IssueCard({
     );
   } else if (issue.code === "INVOICE_PENDING") {
     const due = invoiceDueOf(v);
-    actions = isOwner("accounting") ? (
+    actions = can(role, "matchInvoices") ? (
       <InvoiceMatch v={v} notify={notify} />
     ) : (
       <span className="text-xs text-slate-600">
@@ -549,7 +550,7 @@ function IssueCard({
       </span>
     );
   } else if (issue.code === "DOMESTIC_CLAIM") {
-    actions = isOwner("accounting") ? (
+    actions = can(role, "confirmDomestic") ? (
       <div className="flex gap-2">
         <button
           onClick={() => notify(confirmDomestic(v.id).message)}
@@ -614,8 +615,8 @@ function IssueCard({
             (요청 {activeReview.requestedAt} + {settings.reviewResponseHours}시간)
           </div>
         )}
-        {isOwner("sales") && requestBlock && <p className="text-xs font-medium text-amber-800">{requestBlock}</p>}
-        {isOwner("sales") && (!review || review.rejectedReason) && (
+        {can(role, "requestOwnerReview") && requestBlock && <p className="text-xs font-medium text-amber-800">{requestBlock}</p>}
+        {can(role, "requestOwnerReview") && (!review || review.rejectedReason) && (
           <button
             disabled={!!requestBlock}
             onClick={() =>
@@ -628,12 +629,12 @@ function IssueCard({
               : "회계 검토 요청"}
           </button>
         )}
-        {isOwner("accounting") && (!review || review.rejectedReason) && (
+        {can(role, "confirmOwner") && (!review || review.rejectedReason) && (
           <span className="text-xs text-slate-500">
             영업이 서류를 모두 올리고 요청하면 확인할 수 있습니다.
           </span>
         )}
-        {isOwner("accounting") && activeReview && (
+        {can(role, "confirmOwner") && activeReview && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => notify(confirmOwner(v.id).message)}
@@ -658,7 +659,7 @@ function IssueCard({
             )}
           </div>
         )}
-        {isOwner("sales") &&
+        {can(role, "uploadDoc") &&
           v.purchase.documents.some((d) => d.status === "missing") && (
             <span className="text-xs text-slate-500">
               빠진 서류는 아래 &apos;서류&apos;에서 올립니다. 확인은 회계가

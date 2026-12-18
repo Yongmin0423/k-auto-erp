@@ -15,15 +15,11 @@ import { addDays as shiftDate, addHoursStamp, nowStamp, won } from "@/domain/for
 import { checkRequest, invoiceDueOf, limitUsage } from "@/domain/limit";
 import { exclusionSummary, planApproval } from "@/domain/approval";
 import { awaitingInvoiceReview, evaluate, inputVat, needsManufactureDate, zeroRateEvidence } from "@/domain/rules";
+import { can, deniedMessage, ROLE_LABEL, type Action, type Role } from "@/domain/permissions";
 import type { Approval, ControlSettings, CounterpartyType, SettingsChange, TimelineEvent, Vehicle } from "@/domain/types";
 
-// 과제의 두 인물(영업 총괄, 회계 팀장)에 맞춰 역할은 둘이다. 차량 매입은 영업팀이 한다.
-export type Role = "sales" | "accounting";
-
-export const ROLE_LABEL: Record<Role, string> = {
-  sales: "영업",
-  accounting: "회계",
-};
+// 역할과 권한 표는 domain/permissions.ts에 있다. 기존 import 경로를 유지하려고 여기서 다시 내보낸다.
+export { ROLE_LABEL, type Role } from "@/domain/permissions";
 
 // 시연 기준일. 날짜 이동 버튼으로 기한 알림을 재현한다.
 export const DEMO_START_DATE = "2026-12-17";
@@ -70,7 +66,7 @@ interface ErpState {
   matchInvoices: (ids: string[]) => ActionResult;
   setManufacturedAt: (id: string, date: string) => ActionResult;
   reviewInvoice: (id: string, action: "confirm" | "reject" | "request" | "pending", reason?: string) => ActionResult;
-  updateSettings: (patch: Partial<ControlSettings>) => void;
+  updateSettings: (patch: Partial<ControlSettings>) => ActionResult;
   registerPurchase: (form: PurchaseForm, retried: boolean) => ActionResult & { id?: string };
   saveInvoice: (id: string, draft: InvoiceDraft, confirm: boolean) => ActionResult;
   loadDeclaration: (id: string) => ActionResult;
@@ -115,12 +111,20 @@ export const useErpStore = create<ErpState>()(
 
       const locked = (v: Vehicle) => !!v.shipment || get().approvals.some(a => a.vehicleId === v.id);
 
+      // 모든 업무 처리 함수의 첫 줄에서 부른다. 지금 역할이 권한 표(PERMISSIONS)에 없으면
+      // 실패 결과를 돌려주고, 있으면 undefined를 돌려줘 함수가 이어서 상태 검사를 하게 한다.
+      // 화면이 버튼을 숨기거나 잠그는 것과 별개로, 어떤 경로로 불려도 여기서 한 번 더 막는다.
+      const guard = (action: Action): ActionResult | undefined =>
+        can(get().role, action) ? undefined : { ok: false, message: deniedMessage(action) };
+
       // 서류의 현재 확인만 해제한다. 교체 사유와 종전 확인 기록은 차량 이력에 남긴다.
       const requestReplacement = (id: string, docName: string, reason: string, requester: Role): ActionResult => {
+        const denied = guard(requester === "sales" ? "requestDocReplacement" : "returnDoc");
+        if (denied) return denied;
         const v = get().vehicles.find(x => x.id === id);
         const doc = v?.purchase.documents.find(d => d.name === docName);
         const sales = requester === "sales";
-        if (!v || !doc || get().role !== requester || locked(v) || !reason.trim() ||
+        if (!v || !doc || locked(v) || !reason.trim() ||
             (sales ? doc.status !== "verified" :
               !isBaseDoc(v, docName) || (doc.status !== "uploaded" && doc.status !== "verified"))) {
           return { ok: false, message: "현재 이 서류의 교체를 요청할 수 없습니다." };
@@ -150,6 +154,7 @@ export const useErpStore = create<ErpState>()(
 
         // 조회 결과는 Mock: 0.8초 뒤 '이상 없음'으로 돌아온다.
         relookup: async (id) => {
+          if (guard("relookup")) return;
           set((s) => ({ lookingUp: [...s.lookingUp, id] }));
           await new Promise((r) => setTimeout(r, 800));
           const before = get().vehicles.find((v) => v.id === id);
@@ -162,8 +167,10 @@ export const useErpStore = create<ErpState>()(
 
         // 영세율로 바꾸려면 수출신고가 뒷받침해야 한다. 근거가 없으면 영업이 0%로 바꿀 수 없다.
         fixSaleType: (id) => {
+          const denied = guard("fixSaleType");
+          if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id)!;
-          if (get().role !== "sales" || v.stage || v.sale.domesticClaim) {
+          if (v.stage || v.sale.domesticClaim) {
             return { ok: false, message: "현재 단계에서는 영세율로 변경할 수 없습니다." };
           }
           const checks = zeroRateEvidence(v);
@@ -179,9 +186,11 @@ export const useErpStore = create<ErpState>()(
         },
 
         claimDomestic: (id, reason, draft) => {
-          const { role, vehicles, today } = get();
+          const denied = guard("claimDomestic");
+          if (denied) return denied;
+          const { vehicles, today } = get();
           const v = vehicles.find((x) => x.id === id);
-          if (!v || role !== "sales" || v.sale.domesticClaim || !reason.trim()) {
+          if (!v || v.sale.domesticClaim || !reason.trim()) {
             return { ok: false, message: "영업에서 정정 사유와 현재 검토 상태를 확인하세요." };
           }
           const at = nowStamp(today);
@@ -216,10 +225,12 @@ export const useErpStore = create<ErpState>()(
         },
 
         confirmDomestic: (id) => {
-          const { role, vehicles, today } = get();
+          const denied = guard("confirmDomestic");
+          if (denied) return denied;
+          const { vehicles, today } = get();
           const v = vehicles.find((x) => x.id === id);
           const claim = v?.sale.domesticClaim;
-          if (role !== "accounting" || !v || !claim || claim.confirmedAt) {
+          if (!v || !claim || claim.confirmedAt) {
             return { ok: false, message: "회계 확인 대기 중인 거래만 처리할 수 있습니다." };
           }
           patchVehicle(id, (x) => {
@@ -231,9 +242,11 @@ export const useErpStore = create<ErpState>()(
         },
 
         rejectDomestic: (id, reason) => {
-          const { role, vehicles, today } = get();
+          const denied = guard("rejectDomestic");
+          if (denied) return denied;
+          const { vehicles, today } = get();
           const claim = vehicles.find((x) => x.id === id)?.sale.domesticClaim;
-          if (role !== "accounting" || !claim || claim.confirmedAt || !reason.trim()) {
+          if (!claim || claim.confirmedAt || !reason.trim()) {
             return { ok: false, message: "회계 확인 대기 상태와 반려 사유를 확인하세요." };
           }
           patchVehicle(id, (x) => {
@@ -252,8 +265,10 @@ export const useErpStore = create<ErpState>()(
 
         // 체크리스트 서류가 모두 올라와야 회계에 요청할 수 있다. 회계는 완성된 건만 받는다.
         requestOwnerReview: (id, plannedShipDate) => {
+          const denied = guard("requestOwnerReview");
+          if (denied) return denied;
           const v = get().vehicles.find(x => x.id === id);
-          if (!v || get().role !== "sales" || locked(v) || v.purchase.ownerConfirmed ||
+          if (!v || locked(v) || v.purchase.ownerConfirmed ||
               v.purchase.registeredOwner === v.purchase.counterpartyName ||
               (v.purchase.ownerReview && !v.purchase.ownerReview.rejectedReason)) {
             return { ok: false, message: "현재 명의 검토를 요청할 수 없습니다." };
@@ -270,9 +285,10 @@ export const useErpStore = create<ErpState>()(
         },
 
         confirmOwner: (id) => {
+          const denied = guard("confirmOwner");
+          if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id)!;
           const docs = OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"];
-          if (get().role !== "accounting") return { ok: false, message: "명의 확인은 회계만 할 수 있습니다." };
           if (!activeOwnerReview(v) || locked(v)) {
             return { ok: false, message: "영업의 검토 요청 후 확인할 수 있습니다." };
           }
@@ -290,9 +306,11 @@ export const useErpStore = create<ErpState>()(
         },
 
         rejectOwner: (id, reason, docName) => {
+          const denied = guard("rejectOwner");
+          if (denied) return denied;
           const v = get().vehicles.find(x => x.id === id);
           const review = v && activeOwnerReview(v);
-          if (!v || locked(v) || get().role !== "accounting" || !review || !reason.trim() ||
+          if (!v || locked(v) || !review || !reason.trim() ||
               !OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"].includes(docName) ||
               !v.purchase.documents.some(d => d.name === docName && d.status !== "missing")) {
             return { ok: false, message: "검토 중인 명의 서류와 반려 사유를 확인하세요." };
@@ -311,8 +329,9 @@ export const useErpStore = create<ErpState>()(
 
         // 최종 승인 단계의 재검사: 누르는 순간 목록과 같은 규칙으로 다시 평가해 승인 가능/조건부만 승인한다.
         approve: (ids, conditional) => {
+          const denied = guard("approve");
+          if (denied) return denied;
           const { vehicles, approvals, settings, today, role, lookingUp } = get();
-          if (role !== "sales") return { ok: false, message: "선적 승인은 영업만 가능합니다." };
           const plan = planApproval(ids, vehicles, approvals, settings, { lookingUp, today });
           const { normal, excluded, already } = plan;
           const cond = plan.conditional;
@@ -371,9 +390,11 @@ export const useErpStore = create<ErpState>()(
         returnDoc: (id, name, reason) => requestReplacement(id, name, reason, "accounting"),
 
         uploadDoc: (id, docName) => {
+          const denied = guard("uploadDoc");
+          if (denied) return denied;
           const v = get().vehicles.find(x => x.id === id);
           const doc = v && (isBaseDoc(v, docName) ? baseDocuments(v) : v.purchase.documents).find(d => d.name === docName);
-          if (!v || !doc || get().role !== "sales" || locked(v) || doc.status === "verified") {
+          if (!v || !doc || locked(v) || doc.status === "verified") {
             return { ok: false, message: "영업은 승인 전 미첨부·확인 전·반려 서류만 올릴 수 있습니다." };
           }
           const replace = doc.status !== "missing";
@@ -409,9 +430,11 @@ export const useErpStore = create<ErpState>()(
 
         // 미리보기 창의 대조와 같은 결과를 다시 확인한다. ERP와 다른 값이 있는 서류는 확인 완료할 수 없다.
         verifyDoc: (id, docName) => {
+          const denied = guard("verifyDoc");
+          if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id);
           const doc = v?.purchase.documents.find((d) => d.name === docName);
-          if (!v || locked(v) || get().role !== "accounting" || !doc || !canVerifyDoc(v, doc)) {
+          if (!v || locked(v) || !doc || !canVerifyDoc(v, doc)) {
             return { ok: false, message: "회계 확인 전인 서류만 확인할 수 있습니다." };
           }
           const diff = docMismatches(v, docName);
@@ -427,8 +450,10 @@ export const useErpStore = create<ErpState>()(
         },
 
         setManufacturedAt: (id, date) => {
+          const denied = guard("setManufacturedAt");
+          if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id);
-          if (!v || get().role !== "accounting" || !needsManufactureDate(v) ||
+          if (!v || !needsManufactureDate(v) ||
               !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
               new Date(date).toISOString().slice(0, 10) !== date || date > v.purchase.purchasedAt) {
             return { ok: false, message: "등록증의 제작일을 매입일 이전 또는 당일로 입력하세요." };
@@ -439,11 +464,14 @@ export const useErpStore = create<ErpState>()(
         },
 
         reviewInvoice: (id, action, reason = "") => {
-          const { role, vehicles, today } = get();
-          const v = vehicles.find((x) => x.id === id);
+          // 발행 불가 요청·발행 예정 정정은 영업, 확인·반려는 회계가 한다.
           const accounting = action === "confirm" || action === "reject";
+          const denied = guard(accounting ? "decideInvoiceReview" : "requestInvoiceReview");
+          if (denied) return denied;
+          const { vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
           if (!v || v.purchase.taxInvoice !== "missing" || v.purchase.invoiceReview?.confirmedAt ||
-              role !== (accounting ? "accounting" : "sales") || accounting !== awaitingInvoiceReview(v)) {
+              accounting !== awaitingInvoiceReview(v)) {
             return { ok: false, message: "현재 역할과 검토 상태를 확인하세요." };
           }
           const at = nowStamp(today);
@@ -465,9 +493,11 @@ export const useErpStore = create<ErpState>()(
         },
 
         recordPayment: (id, kind, amount) => {
-          const { role, vehicles } = get();
+          const denied = guard("recordPayment");
+          if (denied) return denied;
+          const { vehicles } = get();
           const v = vehicles.find((x) => x.id === id);
-          if (role !== "accounting" || !v || v.sample) return { ok: false, message: "회계만 거래 대금을 기록할 수 있습니다." };
+          if (!v || v.sample) return { ok: false, message: "검증 예외 샘플은 거래 대금을 기록하지 않습니다." };
           const b = balances(v);
           const left = kind === "paid" ? b.payable : b.receivable;
           if (left === null) return { ok: false, message: "매출을 먼저 확정하세요." };
@@ -486,8 +516,9 @@ export const useErpStore = create<ErpState>()(
 
         // 수취 자료만 저장한다. 대조 후 매칭을 확정하기 전에는 한도를 돌려주지 않는다.
         receiveInvoices: (ids, corrected = false) => {
-          const { role, vehicles } = get();
-          if (role !== "accounting") return { ok: false, message: "회계만 수취 자료를 조회할 수 있습니다." };
+          const denied = guard("receiveInvoices");
+          if (denied) return denied;
+          const { vehicles } = get();
           const targets = new Set(ids);
           let count = 0;
           const next = vehicles.map((v) => {
@@ -505,8 +536,9 @@ export const useErpStore = create<ErpState>()(
 
         // 개별·일괄 모두 저장 직전 동일한 조건을 검사한다. 보류 건은 그대로 둔다.
         matchInvoices: (ids) => {
+          const denied = guard("matchInvoices");
+          if (denied) return denied;
           const { vehicles, role, approvals, settings, today, timeline } = get();
-          if (role !== "accounting") return { ok: false, message: "회계만 매칭할 수 있습니다." };
           const targets = new Set(ids);
           const reserved = new Map(approvals.filter(a => a.type === "conditional").map(a => [a.vehicleId, a.amount]));
           const events: TimelineEvent[] = [];
@@ -532,6 +564,8 @@ export const useErpStore = create<ErpState>()(
 
         // 매입 확정: 입력 화면과 같은 검사(필수 칸, VIN 형식·중복, 모의 조회)를 다시 거친 뒤 차량을 만든다.
         registerPurchase: (form, retried) => {
+          const denied = guard("registerPurchase");
+          if (denied) return denied;
           const { vehicles, today } = get();
           const missing = missingPurchaseFields(form);
           if (missing.length) return { ok: false, message: `먼저 입력해 주세요: ${missing.join(", ")}` };
@@ -558,8 +592,10 @@ export const useErpStore = create<ErpState>()(
 
         // 인보이스 초안은 미완성이어도 저장한다. 확정은 VIN·매출 유형 충돌이 없고 필수 칸이 찼을 때만.
         saveInvoice: (id, draft, confirm) => {
+          const denied = guard("saveInvoice");
+          if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id);
-          if (get().role !== "sales" || v?.stage !== "invoiceDraft" || v.sale.domesticClaim) {
+          if (v?.stage !== "invoiceDraft" || v.sale.domesticClaim) {
             return { ok: false, message: "영업에서 작성 중인 초안만 변경할 수 있습니다." };
           }
           if (confirm && (draft.saleType === "domesticTaxable" || draft.domesticDraft)) return { ok: false, message: "국내 판매는 회계 확인을 요청하세요." };
@@ -584,9 +620,11 @@ export const useErpStore = create<ErpState>()(
 
         // 관세사 수출신고 결과(모의)를 붙이고, 기존 규칙으로 신고서와 인보이스를 대조한다.
         loadDeclaration: (id) => {
-          const { today, role } = get();
+          const denied = guard("loadDeclaration");
+          if (denied) return denied;
+          const { today } = get();
           const source = get().vehicles.find((x) => x.id === id);
-          if (role !== "sales" || source?.stage !== "declarationWait" || source.sale.saleType !== "zeroRateExport") {
+          if (source?.stage !== "declarationWait" || source.sale.saleType !== "zeroRateExport") {
             return { ok: false, message: "확정된 수출 인보이스만 수출신고 결과를 받을 수 있습니다." };
           }
           patchVehicle(id, (x) => ({ ...x, ...mockDeclaration(x, today), stage: undefined }));
@@ -600,6 +638,8 @@ export const useErpStore = create<ErpState>()(
 
         // 포워더 B/L 선적 목록(모의)을 올린다. 차량별로 다시 입력하지 않고 VIN으로 B/L·선적일을 붙인다.
         loadBlList: () => {
+          const denied = guard("loadBlList");
+          if (denied) return denied;
           const { vehicles, approvals, today } = get();
           const { rows, notListed } = mockBlList(vehicles, approvals, today);
           if (!rows.length) {
@@ -632,6 +672,8 @@ export const useErpStore = create<ErpState>()(
 
         // B/L 원본을 보고 본선 적재일을 직접 입력한다. 수리일 이후·오늘 이전만 받는다. 감사 내역에 남는다.
         setShippedAt: (id, date) => {
+          const denied = guard("setShippedAt");
+          if (denied) return denied;
           const { vehicles, today } = get();
           const v = vehicles.find((x) => x.id === id)!;
           if (!v.shipment) return { ok: false, message: "B/L이 연결된 차량만 선적일을 입력할 수 있습니다." };
@@ -671,6 +713,8 @@ export const useErpStore = create<ErpState>()(
         },
 
         updateSettings: (patch) => {
+          const denied = guard("updateSettings");
+          if (denied) return denied;
           const { settings, today, role } = get();
           const changes: SettingsChange[] = Object.entries(patch).map(([k, val]) => ({
             at: nowStamp(today),
@@ -680,6 +724,7 @@ export const useErpStore = create<ErpState>()(
             after: show(val),
           }));
           set((s) => ({ settings: { ...s.settings, ...patch }, settingsLog: [...changes, ...s.settingsLog] }));
+          return { ok: true, message: "통제 설정을 바꿨습니다." };
         },
       };
     },

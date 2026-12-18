@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { can } from "@/domain/permissions";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { InvoiceMatch, MatchedInvoice } from "@/components/InvoiceMatch";
@@ -34,7 +35,8 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
   const [selected, setSelected] = useState(vehicle);
   const [message, notify] = useState("");
   const [confirming, setConfirming] = useState(false);
-  const editable = role === "accounting";
+  // 정산 화면은 둘 다 볼 수 있고, 세금계산서 매칭·대금 기록 같은 처리는 회계만 한다.
+  const editable = can(role, "matchInvoices");
   const approved = new Set(approvals.filter(a => a.type === "conditional").map(a => a.vehicleId));
   const rows = vehicles.filter(v => !v.sample).map(v => {
     const pending = v.purchase.taxInvoice === "pending";
@@ -236,7 +238,7 @@ function PaymentPanel({ v, preferReceipt, onRecorded }: {
           <tr><th className="py-1 text-left">입금</th><td>{money(b.sale)}</td><td>{money(b.received)}</td><td className="font-semibold">{money(b.receivable)}</td></tr>
         </tbody>
       </table>
-      {role === "accounting" && (b.payable > 0 || (b.receivable ?? 0) > 0) && (
+      {can(role, "recordPayment") && (b.payable > 0 || (b.receivable ?? 0) > 0) && (
         <form className="space-y-2 rounded-md bg-slate-50 p-3" onSubmit={e => {
           e.preventDefault();
           if (!valid) return;

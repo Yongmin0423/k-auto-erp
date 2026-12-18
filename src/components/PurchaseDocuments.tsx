@@ -1,4 +1,5 @@
 import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isBaseDoc, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { can } from "@/domain/permissions";
 import { dday } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import type { DocItem, Vehicle } from "@/domain/types";
@@ -51,13 +52,13 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
                 <span className={`ml-auto text-xs ${d.status === "verified" ? "text-teal-800" : "text-amber-800"}`}>
                   {d.revision && d.revision > 1 ? `${d.revision}차 · ` : ""}{status[d.status]}
                 </span>
-                {!locked && role === "sales" && d.status === "verified" &&
+                {!locked && can(role, "requestDocReplacement") && d.status === "verified" &&
                   <button className={action} onClick={() => openDoc(d.name, true)} title={`${d.name} 교체 요청`}>교체 요청</button>}
-                {!locked && role === "sales" && d.status === "missing" &&
+                {!locked && can(role, "uploadDoc") && d.status === "missing" &&
                   <button className={action} onClick={() => notify(uploadDoc(v.id, d.name).message)}>올리기</button>}
-                {!locked && role === "sales" && (d.status === "uploaded" || d.status === "returned") &&
+                {!locked && can(role, "uploadDoc") && (d.status === "uploaded" || d.status === "returned") &&
                   <button className={action} onClick={() => openDoc(d.name)} title={`${d.name} 미리보기에서 교체`}>교체</button>}
-                {!locked && role === "accounting" && canVerifyDoc(v, d) &&
+                {!locked && can(role, "verifyDoc") && canVerifyDoc(v, d) &&
                   <button className={action} onClick={() => openDoc(d.name)}>열어서 확인</button>}
               </div>
               {d.returned && (

@@ -1,6 +1,7 @@
 "use client";
 
 import { ReasonDialog } from "./ReasonDialog";
+import { can } from "@/domain/permissions";
 import { useState } from "react";
 import { BUYERS, RATE } from "@/data/generate";
 import { COUNTERPARTY_LABEL } from "@/domain/checklist";
@@ -14,7 +15,8 @@ import { Vin } from "./Vin";
 // 새로 매입한 차량의 인보이스 작성 → 수출신고 결과. 상세 패널 안에서 매입 자료와 나란히 보여준다.
 export function InvoiceSection({ v, notify }: { v: Vehicle; notify: (m: string) => void }) {
   const { role, saveInvoice, loadDeclaration } = useErpStore();
-  const sales = role === "sales";
+  // 인보이스 초안을 고칠 수 있는지. 아래 입력칸 전체를 이 값으로 잠근다.
+  const sales = can(role, "saveInvoice");
 
   if (v.stage === "declarationWait") {
     return (
@@ -25,7 +27,7 @@ export function InvoiceSection({ v, notify }: { v: Vehicle; notify: (m: string) 
           {SALE_TYPE_LABEL[v.sale.saleType]}
         </p>
         <p className="mt-1 text-xs text-slate-600">관세사의 수리 결과가 들어오면 신고서의 VIN·바이어를 인보이스와 대조합니다. 대조가 끝나야 선적 승인과 매출 집계에 들어갑니다.</p>
-        {sales && (
+        {can(role, "loadDeclaration") && (
           <button
             onClick={() => notify(loadDeclaration(v.id).message)}
             className="mt-2 rounded bg-slate-900 px-3 py-1.5 text-xs text-white"

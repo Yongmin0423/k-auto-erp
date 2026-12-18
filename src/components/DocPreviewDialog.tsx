@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { can } from "@/domain/permissions";
 import { canVerifyDoc, isBaseDoc } from "@/domain/checklist";
 import { ReasonDialog } from "./ReasonDialog";
 import { Vin } from "./Vin";
@@ -39,10 +40,10 @@ export function DocPreviewDialog({
   const doc = v.purchase.documents.find((d) => d.name === name);
   const content = docContent(v, name);
   const mismatches = content.checks.filter((c) => !c.ok);
-  const canVerify = !locked && role === "accounting" && !!doc && canVerifyDoc(v, doc);
-  const canReplace = !locked && role === "sales" && (doc?.status === "uploaded" || doc?.status === "returned");
-  const canRequest = !locked && role === "sales" && doc?.status === "verified";
-  const canReturn = !locked && role === "accounting" && isBaseDoc(v, name) && doc?.status !== "returned";
+  const canVerify = !locked && can(role, "verifyDoc") && !!doc && canVerifyDoc(v, doc);
+  const canReplace = !locked && can(role, "uploadDoc") && (doc?.status === "uploaded" || doc?.status === "returned");
+  const canRequest = !locked && can(role, "requestDocReplacement") && doc?.status === "verified";
+  const canReturn = !locked && can(role, "returnDoc") && isBaseDoc(v, name) && doc?.status !== "returned";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
