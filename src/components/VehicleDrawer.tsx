@@ -54,6 +54,7 @@ export function VehicleDrawer({
   notify: (m: string) => void;
 }) {
   const { v, e, approval, status } = row;
+  const domestic = !!v.sale.domesticClaim?.exportDraft;
   const role = useErpStore((s) => s.role);
   const timeline = useErpStore((s) => s.timeline).filter(
     (t) => t.vehicleId === v.id,
@@ -82,7 +83,7 @@ export function VehicleDrawer({
                 .filter((i) => i.code === "INVOICE_PENDING")
                 .reduce((a, i) => a + (i.amount ?? 0), 0);
               const excluded = e.issues
-                .filter((i) => i.level === "account")
+                .filter((i) => i.level === "account" && i.code !== "INVOICE_PENDING")
                 .reduce((a, i) => a + (i.amount ?? 0), 0);
               if (pendingReasons.length || e.issues.some((i) => i.code === "INVOICE_REVIEW"))
                 return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800">공제 판정 대기</span>;
@@ -200,7 +201,7 @@ export function VehicleDrawer({
           </section>
         )}
 
-        {e.issues.map((i) => (
+        {e.issues.filter((i) => !(role === "sales" && i.code === "INVOICE_DRAFT")).map((i) => (
           <IssueCard
             key={i.code}
             issue={i}
@@ -219,7 +220,7 @@ export function VehicleDrawer({
                   <th className="py-1 text-left font-normal">항목</th>
                   <th className="py-1 text-left font-normal">매입</th>
                   <th className="py-1 text-left font-normal">
-                    매출 (인보이스)
+                    {domestic ? "국내 매출" : "매출 (인보이스)"}
                   </th>
                 </tr>
               </thead>
@@ -253,7 +254,7 @@ export function VehicleDrawer({
                     · 매입 {v.purchase.purchasedAt}
                   </td>
                   <td>
-                    {usd(v.sale.amountUsd)} ≈ {won(v.sale.amountKrw)}
+                    {domestic ? `공급가액 ${won(v.sale.amountKrw)}` : `${usd(v.sale.amountUsd)} ≈ ${won(v.sale.amountKrw)}`}
                   </td>
                 </tr>
                 <tr>
@@ -265,7 +266,7 @@ export function VehicleDrawer({
                   </td>
                   <td
                     className={
-                      v.sale.saleType === "domesticTaxable"
+                      v.sale.saleType === "domesticTaxable" && !v.sale.domesticClaim
                         ? "font-medium text-red-600"
                         : ""
                     }
@@ -283,7 +284,7 @@ export function VehicleDrawer({
                 <tr>
                   <td className="py-1.5 align-top text-slate-500">수출신고</td>
                   <td colSpan={2}>
-                    {v.stage ? (
+                    {domestic ? "국내 판매 · 해당 없음" : v.stage ? (
                       <span className="text-slate-500">
                         신고 대기 (수리 결과가 들어오면 신고서와 인보이스를
                         대조)
@@ -322,7 +323,7 @@ export function VehicleDrawer({
                 <tr>
                   <td className="py-1.5 text-slate-500">수출말소</td>
                   <td colSpan={2}>
-                    {v.deregisteredAt ? (
+                    {domestic ? "국내 판매 · 해당 없음" : v.deregisteredAt ? (
                       `말소 ${v.deregisteredAt}`
                     ) : v.stage ? (
                       <span className="text-slate-500">
@@ -439,7 +440,7 @@ const REASON_DIALOG = {
   },
   rejectDomestic: {
     title: "국내 판매 정정 반려",
-    description: "반려하면 매출 유형 충돌로 돌아가 영업 차례가 됩니다.",
+    description: "영업에 돌려보내 확인이 필요한 부분을 보완하도록 합니다.",
     suggestions: [
       "수출 계약서와 수출신고가 있어 국내 판매로 볼 수 없음",
       "국내 매수인 정보(사업자등록증) 필요",
@@ -597,7 +598,9 @@ function IssueCard({
       <InvoiceMatch v={v} notify={notify} />
     ) : (
       <span className="text-xs text-slate-600">
-        {row.approval
+        {v.sale.domesticClaim || v.sale.domesticDraft
+          ? "매입처의 세금계산서를 수취하면 회계가 매칭합니다."
+          : row.approval
           ? `조건부 승인했습니다. 세금계산서 수취 기한 ${due} (${dday(today, due)}). 홈택스에 들어오면 회계가 매칭합니다.`
           : row.status === "conditional" && due < today
             ? "수취 기한이 지났습니다. 회계 매칭 후 일반 승인을 요청하세요."
@@ -610,10 +613,7 @@ function IssueCard({
     actions = isOwner("accounting") ? (
       <div className="flex gap-2">
         <button
-          onClick={() => {
-            confirmDomestic(v.id);
-            notify("국내 매출로 확인했습니다. 수출 선적 목록에서 제외합니다.");
-          }}
+          onClick={() => notify(confirmDomestic(v.id).message)}
           className="rounded bg-slate-900 px-3 py-1 text-white"
         >
           국내 매출 확인
@@ -753,13 +753,9 @@ function IssueCard({
             if (ask === "rejectInvoice" || ask === "requestInvoice") {
               notify(reviewInvoice(v.id, ask === "rejectInvoice" ? "reject" : "request", reason).message);
             } else if (ask === "claimDomestic") {
-              claimDomestic(v.id, reason);
-              notify(
-                "국내 판매로 정정했습니다. 세금계산서 처리를 위해 회계 확인으로 넘어갑니다.",
-              );
+              notify(claimDomestic(v.id, reason).message);
             } else if (ask === "rejectDomestic") {
-              rejectDomestic(v.id, reason);
-              notify("반려했습니다. 사유와 함께 영업 차례로 돌아갑니다.");
+              notify(rejectDomestic(v.id, reason).message);
             } else {
               rejectOwner(v.id, reason);
               notify("반려했습니다. 사유와 함께 영업 차례로 돌아갑니다.");

@@ -172,7 +172,7 @@ function review(v: Vehicle): Issue[] {
   // R2 매출 유형 충돌 (인보이스를 확정한 뒤부터 판정)
   if (v.stage !== "invoiceDraft" && v.sale.saleType === "domesticTaxable") {
     const outputVat = Math.round(v.sale.amountKrw / 10);
-    const cashNoInvoice = p.paymentMethod === "cash" && p.taxInvoice !== "verified";
+    const cashNoInvoice = p.paymentMethod === "cash" && p.taxInvoice === "missing" && p.invoiceReview?.confirmedAt;
     const claim = v.sale.domesticClaim;
     const vatLine = `국내 과세로 처리하면 매출세액 ${won(v.sale.amountKrw)} × 10% = ${won(outputVat)} 발생`;
     const cashLine = cashNoInvoice ? [`현금 매입 ${won(p.amount)} · 매입 세금계산서 없음 → 매입세액 공제 0원 (알림 C)`] : [];
@@ -301,7 +301,8 @@ export function specialPendingReasons(v: Vehicle): string[] {
   if (p.documentVin !== v.vin) reasons.push("매입 서류 VIN");
   if (p.ownerType === "leaseCapital" ? !p.leaseConsent : p.counterpartyName !== p.registeredOwner && !p.ownerConfirmed) reasons.push("소유권");
   if (needsManufactureDate(v)) reasons.push("제작일");
-  if (!v.exportDeclaration.acceptedAt || v.stage) reasons.push("수출신고 수리일");
+  if (v.sale.domesticClaim?.exportDraft) reasons.push("국내 판매 특례 별도 검토");
+  else if (!v.exportDeclaration.acceptedAt || v.stage) reasons.push("수출신고 수리일");
   else if (v.exportDeclaration.vin !== v.vin) reasons.push("신고서 VIN");
   return reasons;
 }
@@ -326,6 +327,14 @@ function pendingInvoice(v: Vehicle, settings: ControlSettings): Issue[] {
     "월합계 세금계산서는 공급일이 속한 달의 다음 달 10일까지 발행 · 부가가치세법 제34조 제3항",
     `수취 기한 ${invoiceDueDate(p.purchasedAt)} (공급일 = 매입일 ${p.purchasedAt} 기준)`,
   ];
+  if (v.sale.domesticClaim || v.sale.domesticDraft) {
+    return [{
+      code: "INVOICE_PENDING", level: "account", owner: "accounting",
+      title: "매입 세금계산서 발행 대기", cause: `${who} 월합계 발행 대기 중입니다.`,
+      restricted: "매칭 전까지 매입세액을 공제 대상에서 보류합니다.",
+      fix: "회계가 매입 자료와 수취 자료를 대조해 매칭합니다.", amount: vat, evidence,
+    }];
+  }
   if (!settings.pendingInvoiceTypes.includes(p.counterpartyType)) {
     return [
       {
@@ -432,6 +441,13 @@ export function zeroRateEvidence(v: Vehicle) {
 // 새로 매입 등록한 차량의 진행 단계. 인보이스·수출신고가 없으면 선적 승인과 매출 집계에서 뺀다.
 function stageIssue(v: Vehicle): Issue[] {
   if (v.stage === "invoiceDraft") {
+    if (v.sale.domesticDraft) return [{
+      code: "INVOICE_DRAFT", level: "review", owner: "sales", title: "국내 판매 작성 중",
+      cause: "국내 판매 내역이 아직 회계에 제출되지 않았습니다.",
+      restricted: "수출 선적과 국내 매출 집계를 보류합니다.",
+      fix: "매수인과 공급가액을 확인한 뒤 회계에 요청하세요.",
+      evidence: [`매입 확정 ${v.registeredAt ?? v.purchase.purchasedAt}`],
+    }];
     return [
       {
         code: "INVOICE_DRAFT",

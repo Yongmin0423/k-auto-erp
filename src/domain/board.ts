@@ -48,6 +48,7 @@ export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | unde
 // - 영업이 올린 서류 확인 (명의 서류는 요청이 들어와야 회계 차례라 제외)
 // - 세금계산서 대기로 나간 차량의 홈택스 매칭
 export function needsAccounting(v: Vehicle, status: DisplayStatus, approval?: Approval): boolean {
+  if (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt) return true;
   if (status === "accountingCheck" || awaitingInvoiceReview(v)) return true;
   if (needsManufactureDate(v)) return true;
   if (v.purchase.documents.some((d) => d.status === "uploaded" && !OWNERSHIP_DOC_NAMES.has(d.name))) return true;

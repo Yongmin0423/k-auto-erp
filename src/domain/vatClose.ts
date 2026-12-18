@@ -107,7 +107,9 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
     const e = evaluate(v, settings, vehicles);
     const p = v.purchase;
 
-    if (v.stage) add(beforeInvoice, v.id, v.sale.amountKrw);
+    if (v.stage || (v.sale.domesticClaim?.exportDraft && !v.sale.domesticClaim.confirmedAt)) {
+      add(beforeInvoice, v.id, v.sale.amountKrw);
+    }
     else if (v.sale.domesticClaim?.confirmedAt) add(domestic, v.id, Math.round(v.sale.amountKrw / 10));
     else if (e.ship === "blocked") add(notShippable, v.id, v.sale.amountKrw);
     else if (v.sale.saleType === "zeroRateExport" && zeroRateEvidence(v).every((c) => c.ok)) {
@@ -135,7 +137,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
       add(pending, v.id, vat);
       const shipped = approvalOf.get(v.id)?.type === "conditional";
       if (shipped) add(pendingShipped, v.id, vat);
-      lines.pending.push({ id: v.id, group: vendor(v), amount: vat, note: `수취 기한 ${invoiceDueOf(v)} · ${shipped ? "조건부 승인 (한도 차감 중)" : "선적 전"}` });
+      lines.pending.push({ id: v.id, group: vendor(v), amount: vat, note: `수취 기한 ${invoiceDueOf(v)} · ${shipped ? "조건부 승인 (한도 차감 중)" : v.sale.domesticClaim ? "국내 판매" : "선적 전"}` });
     } else if (p.taxInvoice === "missing") {
       if (!p.invoiceReview?.confirmedAt) add(reviewPending, v.id, vat);
       else nonDeductible.push({ id: v.id, reason: `세금계산서 없음 (${p.paymentMethod === "cash" ? "현금" : "계좌이체"} · 회계 확인)`, amount: vat });

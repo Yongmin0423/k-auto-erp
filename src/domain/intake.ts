@@ -1,6 +1,6 @@
 import { BASE_DOCS } from "./checklist";
 import { inputVat } from "./rules";
-import type { CounterpartyType, LookupResult, SaleType, Vehicle } from "./types";
+import type { DomesticDraft, CounterpartyType, LookupResult, SaleType, Vehicle } from "./types";
 
 // 새 차량 한 대의 매입 등록 → 인보이스 작성 → 수출신고 결과까지. 화면 코드와 섞지 않는 순수 함수다.
 
@@ -25,6 +25,7 @@ export interface InvoiceDraft {
   invoiceVin: string;
   amountUsd: number;
   saleType: SaleType;
+  domesticDraft?: DomesticDraft;
 }
 
 const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -137,7 +138,7 @@ export interface FieldProblem {
 
 export function invoiceProblems(v: Vehicle, d: InvoiceDraft): FieldProblem[] {
   const out: FieldProblem[] = [];
-  if (!d.buyer) out.push({ field: "buyer", kind: "required", cause: "바이어를 고르세요." });
+  if (!d.domesticDraft && !d.buyer) out.push({ field: "buyer", kind: "required", cause: "바이어를 고르세요." });
   if (!d.invoiceVin) out.push({ field: "invoiceVin", kind: "required", cause: "인보이스에 적을 VIN을 입력하세요." });
   else if (d.invoiceVin !== v.vin) {
     out.push({
@@ -148,6 +149,15 @@ export function invoiceProblems(v: Vehicle, d: InvoiceDraft): FieldProblem[] {
       fixLabel: "매입 VIN으로 맞추기",
       fix: { invoiceVin: v.vin },
     });
+  }
+  if (d.domesticDraft) {
+    const { buyer, amountKrw } = d.domesticDraft;
+    if (!buyer.trim()) out.push({ field: "buyer", kind: "required", cause: "국내 매수인을 입력하세요." });
+    if (!Number.isSafeInteger(amountKrw) || amountKrw <= 0) {
+      out.push({ field: "domesticDraft", kind: "required", cause: "공급가액을 원 단위 양수로 입력하세요." });
+    }
+    if (d.saleType !== "domesticTaxable") out.push({ field: "saleType", kind: "conflict", cause: "국내 판매는 국내 과세를 선택하세요." });
+    return out;
   }
   if (!(d.amountUsd > 0)) out.push({ field: "amountUsd", kind: "required", cause: "수출 금액(USD)을 입력하세요." });
   if (d.buyer && d.saleType === "domesticTaxable") {

@@ -220,7 +220,7 @@ export function VatClosePanel() {
               <Line label="국내 매출 확정 (매출세액 10%)" n={sales.domestic.count} amount={sales.domestic.amount} tone="red" />
               <Line label="선적 불가 (압류·도난 등, 신고 제외)" n={sales.notShippable.count} amount={sales.notShippable.amount} />
               {sales.beforeInvoice.count > 0 && (
-                <Line label="새로 매입 · 인보이스·수출신고 전 (집계 제외)" n={sales.beforeInvoice.count} amount={sales.beforeInvoice.amount} />
+                <Line label="신규 매출 미확정 (집계 제외)" n={sales.beforeInvoice.count} amount={sales.beforeInvoice.amount} />
               )}
             </tbody>
           </table>

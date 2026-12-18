@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
 import { EXAMPLE_VINS } from "@/data/mockIntake";
 import { mockInvoice } from "@/data/mockInvoice";
+import { displayStatus, needsAccounting, rejectionOf } from "@/domain/board";
 import { BASE_DOCS } from "@/domain/checklist";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { limitUsage } from "@/domain/limit";
@@ -114,4 +115,81 @@ test("공급자·월·금액 불일치와 이미 사용한 승인번호를 함�
   expect(compareInvoice(v, line, [v, other]).errors).toEqual([
     "공급자 불일치", "공급월 불일치", "공급가액 불일치", "승인번호 중복",
   ]);
+});
+
+const domesticDraft = {
+  invoiceVin: form.vin, saleType: "domesticTaxable" as const, buyer: "", buyerCountry: "", amountUsd: 0,
+  domesticDraft: { buyer: "새봄모터스", amountKrw: 24_000_000 },
+};
+
+test("신규 국내 판매는 원화와 매수인·VIN·사유를 검증하고 회계 확인 전까지 매출과 수출을 보류한다", () => {
+  const id = state().registerPurchase(form, false).id!;
+  const request = (draft = domesticDraft, reason = "국내 계약") => state().claimDomestic(id, reason, draft);
+  expect(request({ ...domesticDraft, invoiceVin: "다른 VIN" }).ok).toBe(false);
+  expect(request({ ...domesticDraft, domesticDraft: { buyer: " ", amountKrw: 10 } }).ok).toBe(false);
+  expect(request({ ...domesticDraft, domesticDraft: { buyer: "매수인", amountKrw: 0 } }).ok).toBe(false);
+  expect(request(domesticDraft, " ").ok).toBe(false);
+  expect(state().claimDomestic(id, "초안 생략").ok).toBe(false);
+  expect(state().saveInvoice(id, domesticDraft, true).ok).toBe(false);
+  expect(state().saveInvoice(id, domesticDraft, false).ok).toBe(true);
+  expect(vehicle(id).sale.domesticDraft).toEqual(domesticDraft.domesticDraft);
+  expect(request().ok).toBe(true);
+  const v = vehicle(id);
+  const status = displayStatus(v, evaluate(v, state().settings, state().vehicles));
+  expect(status).toBe("accountingCheck");
+  expect(needsAccounting(v, status)).toBe(true);
+  expect(close().todos.find((t) => t.key === "accounting")?.ids).toContain(id);
+  expect(close().sales.domestic.count).toBe(0);
+  expect(close().sales.zeroRateUnsure.ids).not.toContain(id);
+  expect(state().approve([id]).ok).toBe(false);
+  expect(state().loadDeclaration(id).ok).toBe(false);
+  expect(state().confirmDomestic(id).ok).toBe(false);
+  expect(state().rejectDomestic(id, "반려").ok).toBe(false);
+  expect(request().ok).toBe(false);
+  expect(state().saveInvoice(id, domesticDraft, false).ok).toBe(false);
+  state().setRole("accounting");
+  expect(state().confirmDomestic(id).ok).toBe(true);
+  expect(state().confirmDomestic(id).ok).toBe(false);
+  expect(state().rejectDomestic(id, "다시 반려").ok).toBe(false);
+  expect(close().sales.domestic).toMatchObject({ count: 1, amount: 2_400_000, ids: [id] });
+  expect(close().purchase.pending.ids).toContain(id);
+  expect(close().exceptions.filter((x) => x.vehicleId === id).map((x) => x.action)).toEqual(["국내 매출 확인", "국내 판매로 정정"]);
+  state().setRole("sales");
+  expect(ship(id)).toBe("blocked");
+  expect(state().approve([id]).ok).toBe(false);
+  expect(available()).toBe(15_000_000);
+});
+
+test("반려된 신규 요청은 국내 입력값과 수출 초안을 복원하고 보완 재요청 또는 수출 전환이 가능하다", () => {
+  const id = state().registerPurchase(form, false).id!;
+  const draft = { ...domesticDraft, buyer: "Al Noor Trading", buyerCountry: "UAE", amountUsd: 18000 };
+  expect(state().claimDomestic(id, "국내 전환", draft).ok).toBe(true);
+  state().setRole("accounting");
+  expect(state().rejectDomestic(id, " ").ok).toBe(false);
+  expect(state().rejectDomestic(id, "매수인 확인 필요").ok).toBe(true);
+  expect(vehicle(id).stage).toBe("invoiceDraft");
+  expect(vehicle(id).sale).toMatchObject(draft);
+  expect(rejectionOf(vehicle(id), "salesFix")?.reason).toBe("매수인 확인 필요");
+  expect(state().claimDomestic(id, "보완", draft).ok).toBe(false);
+  state().setRole("sales");
+  expect(state().claimDomestic(id, "보완", draft).ok).toBe(true);
+  expect(vehicle(id).sale.domesticRejected).toBeUndefined();
+  state().setRole("accounting");
+  expect(state().rejectDomestic(id, "수출 계약 확인").ok).toBe(true);
+  state().setRole("sales");
+  declare(id);
+  expect(vehicle(id).sale.domesticDraft).toBeUndefined();
+  expect(vehicle(id).sale.domesticRejected).toBeUndefined();
+  expect(ship(id)).toBe("conditional");
+});
+
+test("기존 국내 정정 반려는 원래의 매출 충돌로 돌아간다", () => {
+  expect(state().claimDomestic("V-021", "국내 계약으로 변경").ok).toBe(true);
+  expect(state().fixSaleType("V-021").ok).toBe(false);
+  state().setRole("accounting");
+  expect(state().rejectDomestic("V-021", "신고 내역 확인").ok).toBe(true);
+  expect(vehicle("V-021").stage).toBeUndefined();
+  state().setRole("sales");
+  expect(state().fixSaleType("V-021").ok).toBe(true);
+  expect(ship("V-021")).toBe("approvable");
 });

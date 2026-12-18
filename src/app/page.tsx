@@ -680,13 +680,15 @@ export default function VehicleWorkPage() {
                       {LOOKUP_LABEL[r.v.lookup.result]}
                     </td>
                     <td
-                      className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" ? "text-red-700" : "text-slate-600"}`}
+                      className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" && !r.v.sale.domesticClaim ? "text-red-700" : "text-slate-600"}`}
                     >
                       {r.v.stage === "invoiceDraft"
-                        ? "인보이스 작성 대기"
+                        ? r.v.sale.domesticDraft ? "국내 판매 작성 중" : "인보이스 작성 대기"
                         : r.v.stage === "declarationWait"
                           ? "수출신고 대기"
-                          : SALE_TYPE_LABEL[r.v.sale.saleType]}
+                          : r.v.sale.domesticClaim
+                            ? r.v.sale.domesticClaim.confirmedAt ? "국내 매출 확정" : "국내 판매 검토 중"
+                            : SALE_TYPE_LABEL[r.v.sale.saleType]}
                     </td>
                     {isAcc ? (
                       <td className="px-2 py-2 text-xs whitespace-nowrap">

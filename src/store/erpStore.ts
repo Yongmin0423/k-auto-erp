@@ -49,9 +49,9 @@ interface ErpState {
 
   relookup: (id: string) => Promise<void>;
   fixSaleType: (id: string) => ActionResult;
-  claimDomestic: (id: string, reason: string) => void;
-  confirmDomestic: (id: string) => void;
-  rejectDomestic: (id: string, reason: string) => void;
+  claimDomestic: (id: string, reason: string, draft?: InvoiceDraft) => ActionResult;
+  confirmDomestic: (id: string) => ActionResult;
+  rejectDomestic: (id: string, reason: string) => ActionResult;
   requestOwnerReview: (id: string, plannedShipDate: string) => ActionResult;
   confirmOwner: (id: string) => ActionResult;
   rejectOwner: (id: string, reason: string) => void;
@@ -128,6 +128,9 @@ export const useErpStore = create<ErpState>()(
         // 영세율로 바꾸려면 수출신고가 뒷받침해야 한다. 근거가 없으면 영업이 0%로 바꿀 수 없다.
         fixSaleType: (id) => {
           const v = get().vehicles.find((x) => x.id === id)!;
+          if (get().role !== "sales" || v.stage || v.sale.domesticClaim) {
+            return { ok: false, message: "현재 단계에서는 영세율로 변경할 수 없습니다." };
+          }
           const checks = zeroRateEvidence(v);
           const failed = checks.filter((c) => !c.ok);
           if (failed.length) return { ok: false, message: `영세율 근거가 부족합니다: ${failed.map((c) => c.label).join(", ")}` };
@@ -140,30 +143,76 @@ export const useErpStore = create<ErpState>()(
           return { ok: true, message: "수출신고 근거를 확인하고 '영세율 수출'로 고쳤습니다." };
         },
 
-        claimDomestic: (id, reason) => {
-          patchVehicle(id, (x) => {
-            x.sale.domesticClaim = { at: nowStamp(get().today), reason };
-            x.sale.domesticRejected = undefined;
-            return x;
-          });
-          log("국내 판매로 정정", id, `사유: ${reason} · 회계 확인으로 넘어감`);
+        claimDomestic: (id, reason, draft) => {
+          const { role, vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
+          if (!v || role !== "sales" || v.sale.domesticClaim || !reason.trim()) {
+            return { ok: false, message: "영업에서 정정 사유와 현재 검토 상태를 확인하세요." };
+          }
+          const at = nowStamp(today);
+          const claim = { at, reason: reason.trim() };
+          if (draft) {
+            const domestic = draft.domesticDraft;
+            if (v.stage !== "invoiceDraft" || !domestic) return { ok: false, message: "국내 판매 초안을 확인하세요." };
+            const problems = invoiceProblems(v, draft);
+            if (problems.length) return { ok: false, message: problems.map((p) => p.cause).join(" / ") };
+            const { buyer, buyerCountry, amountUsd, invoiceVin } = draft;
+            patchVehicle(id, (x) => {
+              x.stage = undefined;
+              x.sale = {
+                buyer: domestic.buyer.trim(), buyerCountry: "대한민국", amountKrw: domestic.amountKrw,
+                amountUsd: 0, invoiceVin, saleType: "domesticTaxable",
+                domesticClaim: { ...claim, exportDraft: { buyer, buyerCountry, amountUsd } },
+              };
+              return x;
+            });
+          } else {
+            if (v.stage || v.sale.saleType !== "domesticTaxable") return { ok: false, message: "매출 유형을 확인하세요." };
+            patchVehicle(id, (x) => {
+              x.sale.domesticClaim = claim;
+              x.sale.domesticRejected = undefined;
+              return x;
+            });
+          }
+          const detail = draft?.domesticDraft;
+          const sale = detail ? `${detail.buyer.trim()} · 공급가액 ${won(detail.amountKrw)} · ` : "";
+          log("국내 판매로 정정", id, `${sale}사유: ${claim.reason} · 회계 확인 요청`);
+          return { ok: true, message: "국내 판매로 회계 확인을 요청했습니다. 수출 선적은 보류됩니다." };
         },
 
         confirmDomestic: (id) => {
+          const { role, vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
+          const claim = v?.sale.domesticClaim;
+          if (role !== "accounting" || !v || !claim || claim.confirmedAt) {
+            return { ok: false, message: "회계 확인 대기 중인 거래만 처리할 수 있습니다." };
+          }
           patchVehicle(id, (x) => {
-            if (x.sale.domesticClaim) x.sale.domesticClaim.confirmedAt = nowStamp(get().today);
+            x.sale.domesticClaim = { ...claim, confirmedAt: nowStamp(today) };
             return x;
           });
-          log("국내 매출 확인", id, "수출 선적 목록에서 제외 · 세금계산서 발행 대상");
+          log("국내 매출 확인", id, `수출 대상 제외 · 매출세액 ${won(Math.round(v.sale.amountKrw / 10))} · ${claim.reason}`);
+          return { ok: true, message: "국내 매출로 확인했습니다. 수출 선적 대상에서 제외합니다." };
         },
 
         rejectDomestic: (id, reason) => {
+          const { role, vehicles, today } = get();
+          const claim = vehicles.find((x) => x.id === id)?.sale.domesticClaim;
+          if (role !== "accounting" || !claim || claim.confirmedAt || !reason.trim()) {
+            return { ok: false, message: "회계 확인 대기 상태와 반려 사유를 확인하세요." };
+          }
           patchVehicle(id, (x) => {
+            if (claim.exportDraft) {
+              x.stage = "invoiceDraft";
+              const { buyer, amountKrw } = x.sale;
+              x.sale = { ...x.sale, ...claim.exportDraft, domesticDraft: { buyer, amountKrw } };
+            }
             x.sale.domesticClaim = undefined;
-            x.sale.domesticRejected = { at: nowStamp(get().today), reason };
+            x.sale.domesticRejected = { at: nowStamp(today), reason: reason.trim() };
             return x;
           });
-          log("국내 판매 정정 반려", id, `${reason} · 영업 차례로 돌아감`);
+          log("국내 판매 정정 반려", id, `${reason.trim()} · 영업 차례로 돌아감`);
+          return { ok: true, message: "반려했습니다. 사유와 함께 영업 차례로 돌아갑니다." };
         },
 
         // 체크리스트 서류가 모두 올라와야 회계에 요청할 수 있다. 회계는 완성된 건만 받는다.
@@ -368,10 +417,16 @@ export const useErpStore = create<ErpState>()(
 
         // 인보이스 초안은 미완성이어도 저장한다. 확정은 VIN·매출 유형 충돌이 없고 필수 칸이 찼을 때만.
         saveInvoice: (id, draft, confirm) => {
-          const v = get().vehicles.find((x) => x.id === id)!;
+          const v = get().vehicles.find((x) => x.id === id);
+          if (get().role !== "sales" || v?.stage !== "invoiceDraft" || v.sale.domesticClaim) {
+            return { ok: false, message: "영업에서 작성 중인 초안만 변경할 수 있습니다." };
+          }
+          if (confirm && (draft.saleType === "domesticTaxable" || draft.domesticDraft)) return { ok: false, message: "국내 판매는 회계 확인을 요청하세요." };
           const problems = invoiceProblems(v, draft);
           patchVehicle(id, (x) => {
-            x.sale = { ...x.sale, ...draft, amountKrw: Math.round(draft.amountUsd * RATE) };
+            x.sale = { ...x.sale, ...draft, domesticDraft: draft.domesticDraft,
+              amountKrw: draft.domesticDraft?.amountKrw ?? Math.round(draft.amountUsd * RATE) };
+            if (confirm && !problems.length) x.sale.domesticRejected = undefined;
             return x;
           });
           if (!confirm) {
@@ -388,7 +443,11 @@ export const useErpStore = create<ErpState>()(
 
         // 관세사 수출신고 결과(모의)를 붙이고, 기존 규칙으로 신고서와 인보이스를 대조한다.
         loadDeclaration: (id) => {
-          const { today } = get();
+          const { today, role } = get();
+          const source = get().vehicles.find((x) => x.id === id);
+          if (role !== "sales" || source?.stage !== "declarationWait" || source.sale.saleType !== "zeroRateExport") {
+            return { ok: false, message: "확정된 수출 인보이스만 수출신고 결과를 받을 수 있습니다." };
+          }
           patchVehicle(id, (x) => ({ ...x, ...mockDeclaration(x, today), stage: undefined }));
           const { vehicles, settings } = get();
           const v = vehicles.find((x) => x.id === id)!;
