@@ -9,8 +9,7 @@ import { invoiceProblems, marginOf, type FieldProblem, type InvoiceDraft } from 
 import { SALE_TYPE_LABEL } from "@/domain/labels";
 import type { Vehicle } from "@/domain/types";
 import { useErpStore } from "@/store/erpStore";
-
-const tail = (vin: string) => (vin ? `…${vin.slice(-8)}` : "(없음)");
+import { Vin } from "./Vin";
 
 // 새로 매입한 차량의 인보이스 작성 → 수출신고 결과. 상세 패널 안에서 매입 자료와 나란히 보여준다.
 export function InvoiceSection({ v, notify }: { v: Vehicle; notify: (m: string) => void }) {
@@ -22,7 +21,7 @@ export function InvoiceSection({ v, notify }: { v: Vehicle; notify: (m: string) 
       <section className="rounded-lg border border-slate-300 bg-slate-50 p-3">
         <div className="font-medium">② 인보이스 확정 · 수출신고 대기</div>
         <p className="mt-1 text-xs text-slate-600">
-          {v.sale.buyer} ({v.sale.buyerCountry}) · {usd(v.sale.amountUsd)} ≈ {won(v.sale.amountKrw)} · VIN {tail(v.sale.invoiceVin)} ·{" "}
+          {v.sale.buyer} ({v.sale.buyerCountry}) · {usd(v.sale.amountUsd)} ≈ {won(v.sale.amountKrw)} · VIN <Vin value={v.sale.invoiceVin} reference={v.vin} /> ·{" "}
           {SALE_TYPE_LABEL[v.sale.saleType]}
         </p>
         <p className="mt-1 text-xs text-slate-600">관세사의 수리 결과가 들어오면 신고서의 VIN·바이어를 인보이스와 대조합니다. 대조가 끝나야 선적 승인과 매출 집계에 들어갑니다.</p>

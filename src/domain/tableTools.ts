@@ -1,3 +1,4 @@
+import { activeOwnerReview } from "./checklist";
 import { addHoursStamp } from "./format";
 import { invoiceDueOf } from "./limit";
 import { loadDeadlineOf } from "./shipment";
@@ -48,8 +49,8 @@ export function presetRange(kind: "month" | "period", today: string): { from: st
 // 차량마다 가장 가까운 기한 하나: 회계 검토 응답 기한 / 조건부로 나간 차량의 세금계산서 수취 기한 / 승인 후 적재 기한
 export function nextDeadline(v: Vehicle, approval: Approval | undefined, settings: ControlSettings): { date: string; label: string } | undefined {
   const cands: { date: string; label: string }[] = [];
-  const r = v.purchase.ownerReview;
-  if (r && !r.rejectedReason && !v.purchase.ownerConfirmed) cands.push({ date: addHoursStamp(r.requestedAt, settings.reviewResponseHours).slice(0, 10), label: "회계 응답" });
+  const r = activeOwnerReview(v);
+  if (r) cands.push({ date: addHoursStamp(r.requestedAt, settings.reviewResponseHours).slice(0, 10), label: "회계 응답" });
   if (approval?.type === "conditional" && v.purchase.taxInvoice === "pending") cands.push({ date: invoiceDueOf(v), label: "세금계산서" });
   if (approval && !v.shipment && v.exportDeclaration.acceptedAt) cands.push({ date: loadDeadlineOf(v), label: "적재" });
   return cands.sort((a, b) => a.date.localeCompare(b.date))[0];

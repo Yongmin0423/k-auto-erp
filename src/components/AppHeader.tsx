@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
+import { ROLE_LABEL, SAMPLES_TOGGLED, useErpStore, type Role } from "@/store/erpStore";
 
 const NAV = [
   { href: "/", label: "① 차량 작업", hint: "차량 단위 · 모든 역할" },
@@ -12,7 +12,8 @@ const NAV = [
 
 export function AppHeader() {
   const pathname = usePathname();
-  const { role, today, setRole, addDays, setToday, reset } = useErpStore();
+  const { role, today, setRole, addDays, setToday, reset, toggleSamples } = useErpStore();
+  const hasSamples = useErpStore((s) => s.vehicles.some((v) => v.sample));
 
   return (
     <header className="border-b border-slate-200 bg-white">
@@ -68,6 +69,16 @@ export function AppHeader() {
               +1일
             </button>
           </div>
+
+          {pathname === "/" && (
+            <button
+              onClick={() => window.dispatchEvent(new CustomEvent(SAMPLES_TOGGLED, { detail: toggleSamples() }))}
+              title="기본 200대에 없는 승인 검증 예외(신고 미수리, 신고서 불일치, 서류 없음, VIN 불일치, 말소 미확인, 중복 VIN)를 확인하는 시연용 차량 10대"
+              className="rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-100"
+            >
+              {hasSamples ? "검증 예외 샘플 빼기" : "🧪 검증 예외 샘플 넣기"}
+            </button>
+          )}
 
           <button
             onClick={reset}

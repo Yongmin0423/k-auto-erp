@@ -1,17 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { activeOwnerReview, ownerRequestBlock, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import { LOOKUP_LABEL, OWNER_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import Link from "next/link";
 import { InvoiceMatch } from "./InvoiceMatch";
 import { needsManufactureDate, specialPendingReasons, zeroRateEvidence } from "@/domain/rules";
-import type { Issue, Vehicle } from "@/domain/types";
+import type { Issue } from "@/domain/types";
 import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
 import { InvoiceSection } from "./InvoiceSection";
 import { ShipmentInfo } from "./ShipmentInfo";
+import { PurchaseDocuments } from "./PurchaseDocuments";
+import { VehicleVin, Vin, VinEvidence } from "./Vin";
 import { DocPreviewDialog } from "./DocPreviewDialog";
 import { ReasonDialog } from "./ReasonDialog";
 import { StatusBadge } from "./StatusBadge";
@@ -25,26 +27,6 @@ const LEVEL_STYLE: Record<Issue["level"], string> = {
   account: "border-violet-200 bg-violet-50",
 };
 
-const vinTail = (vin: string) => (vin ? `…${vin.slice(-8)}` : "(없음)");
-
-const DOC_STATUS = {
-  missing: "❌ 없음",
-  uploaded: "📎 올라옴 (확인 전)",
-  verified: "✅ 확인 완료",
-} as const;
-
-// 매입 세금계산서는 영업이 올리는 서류가 아니라 홈택스 매칭 결과라서 따로 표시한다.
-function INVOICE_STATUS(v: Vehicle, today: string): string {
-  const t = v.purchase.taxInvoice;
-  if (t === "verified") return "✅ 홈택스 매칭 완료";
-  if (t === "pending") {
-    const due = invoiceDueOf(v);
-    if (v.purchase.receivedInvoice) return "수취 완료 · 대조 필요";
-    return `❌ 발행 대기 · 기한 ${due} (${dday(today, due)})`;
-  }
-  if (t === "missing") return v.purchase.invoiceReview?.confirmedAt ? "공제 제외 (회계 확인)" : "발행 불가 검토 중";
-  return "— 해당 없음 (개인 매입)";
-}
 
 export function VehicleDrawer({
   row,
@@ -62,82 +44,20 @@ export function VehicleDrawer({
     (t) => t.vehicleId === v.id,
   );
   const today = useErpStore((s) => s.today);
-  const { uploadDoc, resolveSample, setManufacturedAt } = useErpStore();
-  const [preview, setPreview] = useState<string | null>(null);
+  const { resolveSample, setManufacturedAt } = useErpStore();
+  const [preview, setPreview] = useState<{ name: string; request: boolean } | null>(null);
+  const openDocument = (name: string, request = false) => setPreview({ name, request });
   const pendingReasons = specialPendingReasons(v);
   const [date, setDate] = useState("");
   const review = role === "accounting" ? row.review?.issue : undefined;
   const reviewDocs = review?.code === "DOC_UNVERIFIED";
-  const documents = (
-    <section>
-      <h3 className="mb-2 font-medium">서류</h3>
-      <ul className="space-y-1">
-        {v.purchase.documents.map((d) => {
-          return (
-            <li
-              key={d.name}
-              className="flex items-center justify-between gap-2"
-            >
-              {d.status === "missing" ? (
-                <span>{d.name}</span>
-              ) : (
-                <button
-                  onClick={() => setPreview(d.name)}
-                  className="text-left text-teal-800 underline decoration-teal-300 underline-offset-2 hover:decoration-teal-800"
-                  title="서류 미리보기"
-                >
-                  {d.name}
-                </button>
-              )}
-              <span className="flex items-center gap-2 text-xs">
-                {DOC_STATUS[d.status]}
-                {d.status === "missing" && role !== "accounting" && (
-                  <button
-                    onClick={() => uploadDoc(v.id, d.name)}
-                    className="rounded border border-slate-300 px-2 py-0.5 hover:bg-slate-100"
-                  >
-                    올리기
-                  </button>
-                )}
-                {d.status === "uploaded" && role === "accounting" && (
-                  <button
-                    onClick={() => setPreview(d.name)}
-                    className="rounded bg-slate-900 px-2 py-0.5 text-white"
-                  >
-                    열어서 확인
-                  </button>
-                )}
-              </span>
-            </li>
-          );
-        })}
-        <li className="flex items-center justify-between gap-2">
-          <span>매입 세금계산서</span>
-          <span className="flex items-center gap-2 text-xs">
-            {INVOICE_STATUS(v, today)}
-            {v.purchase.invoiceNumber && <span>{v.purchase.invoiceNumber}</span>}
-          </span>
-        </li>
-      </ul>
-      {v.purchase.taxInvoice === "pending" && role !== "accounting" && (
-        <p className="mt-2 text-xs text-slate-500">
-          세금계산서는 매입처가 홈택스로 발행합니다. 들어오면 회계가
-          매칭합니다.
-        </p>
-      )}
-      {v.purchase.documents.some((d) => d.status === "uploaded") &&
-        role !== "accounting" && (
-          <p className="mt-2 text-xs text-slate-500">
-            올라온 서류는 회계가 열어서 원본을 대조해야 확인이 끝납니다.
-          </p>
-        )}
-    </section>
-  );
+  const locked = !!approval || !!v.shipment;
+  const documents = <PurchaseDocuments v={v} locked={locked} openDoc={openDocument} notify={notify} />;
 
   return (
     <aside className="flex h-[calc(100vh-200px)] w-[460px] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
       {preview && (
-        <DocPreviewDialog v={v} name={preview} notify={notify} onClose={() => setPreview(null)} />
+        <DocPreviewDialog key={v.id + preview.name} locked={locked} v={v} name={preview.name} startRequest={preview.request} notify={notify} onClose={() => setPreview(null)} />
       )}
       <div className="flex items-start justify-between border-b border-slate-200 p-4">
         <div>
@@ -145,7 +65,7 @@ export function VehicleDrawer({
           <div className="font-semibold">
             {v.model} · {v.year}년식
           </div>
-          <div className="font-mono text-xs text-slate-600">{v.vin}</div>
+          <VehicleVin key={v.vin} value={v.vin} />
           <div className="mt-2 flex flex-wrap gap-2 text-xs">
             <span className="text-slate-500">선적</span>
             <StatusBadge status={status} />
@@ -193,7 +113,7 @@ export function VehicleDrawer({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
-        {review && <IssueCard key={review.code} issue={review} row={row} role={role} notify={notify} openDoc={setPreview} />}
+        {review && <IssueCard key={review.code} issue={review} row={row} role={role} notify={notify} openDoc={openDocument} />}
         {reviewDocs && documents}
         {v.sample && (
           <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-900">
@@ -283,7 +203,7 @@ export function VehicleDrawer({
             row={row}
             role={role}
             notify={notify}
-            openDoc={setPreview}
+            openDoc={openDocument}
           />
         ))}
 
@@ -310,17 +230,8 @@ export function VehicleDrawer({
               <tbody className="divide-y divide-slate-100">
                 <tr>
                   <td className="py-1.5 text-slate-500">VIN</td>
-                  <td
-                    className={`font-mono ${v.purchase.documentVin !== v.vin ? "font-medium text-red-600" : ""}`}
-                  >
-                    {vinTail(v.purchase.documentVin)}{" "}
-                    <span className="font-sans text-slate-400">매입 서류</span>
-                  </td>
-                  <td
-                    className={`font-mono ${v.sale.invoiceVin !== v.vin ? "font-medium text-red-600" : ""}`}
-                  >
-                    {vinTail(v.sale.invoiceVin)}
-                  </td>
+                  <td><Vin value={v.purchase.documentVin} reference={v.vin} /></td>
+                  <td><Vin value={v.sale.invoiceVin} reference={v.vin} /></td>
                 </tr>
                 <tr>
                   <td className="py-1.5 text-slate-500">상대방</td>
@@ -361,7 +272,7 @@ export function VehicleDrawer({
                   <td className="py-1.5 text-slate-500">조회</td>
                   <td colSpan={2}>
                     {LOOKUP_LABEL[v.lookup.result]} · {v.lookup.checkedAt} ·{" "}
-                    <span className="font-mono">{vinTail(v.vin)}</span>
+                    <Vin value={v.vin} />
                   </td>
                 </tr>
                 <tr>
@@ -384,11 +295,7 @@ export function VehicleDrawer({
                         )}
                         <br />
                         신고서 VIN{" "}
-                        <span
-                          className={`font-mono ${v.exportDeclaration.vin !== v.sale.invoiceVin ? "font-medium text-red-600" : ""}`}
-                        >
-                          {vinTail(v.exportDeclaration.vin)}
-                        </span>{" "}
+                        <Vin value={v.exportDeclaration.vin} reference={v.sale.invoiceVin} />{" "}
                         · 바이어{" "}
                         <span
                           className={
@@ -569,7 +476,7 @@ function IssueCard({
               className={c.ok ? "" : "font-medium text-red-700"}
             >
               {c.ok ? "✅" : "❌"} {c.label}{" "}
-              <span className="text-slate-500">· {c.detail}</span>
+              <span className="text-slate-500">· <VinEvidence text={c.detail} reference={v.vin} /></span>
             </div>
           ))}
         </div>
@@ -668,6 +575,11 @@ function IssueCard({
     const reason = v.purchase.ownershipReason ?? "proxy";
     const docs = OWNERSHIP_DOCS[reason];
     const review = v.purchase.ownerReview;
+    const activeReview = activeOwnerReview(v);
+    const requestBlock = ownerRequestBlock(v);
+    const unverified = docs.filter(
+      (d) => v.purchase.documents.find((x) => x.name === d)?.status !== "verified",
+    );
     actions = (
       <div className="space-y-2">
         <div className="rounded bg-white/70 p-2 text-xs">
@@ -680,7 +592,7 @@ function IssueCard({
             );
             return (
               <div key={d}>
-                {has?.status === "verified" ? "✅" : has ? "📎" : "❌"}{" "}
+                {has?.status === "verified" ? "✅" : has?.status === "uploaded" ? "📎" : "❌"}{" "}
                 {has ? (
                   <button onClick={() => openDoc(d)} className="underline decoration-slate-400 underline-offset-2 hover:text-teal-800">
                     {d}
@@ -688,42 +600,46 @@ function IssueCard({
                 ) : (
                   d
                 )}
-                {has && has.status !== "verified" && (
+                {has?.status === "uploaded" && (
                   <span className="text-slate-500"> (대조 전)</span>
                 )}
               </div>
             );
           })}
         </div>
-        {review && !review.rejectedReason && (
+        {activeReview && (
           <div className="text-xs text-sky-800">
-            회계 검토 중 · 선적 예정 {review.plannedShipDate} · 응답 기한{" "}
-            {addHoursStamp(review.requestedAt, settings.reviewResponseHours)}{" "}
-            (요청 {review.requestedAt} + {settings.reviewResponseHours}시간)
+            회계 검토 중 · 선적 예정 {activeReview.plannedShipDate} · 응답 기한{" "}
+            {addHoursStamp(activeReview.requestedAt, settings.reviewResponseHours)}{" "}
+            (요청 {activeReview.requestedAt} + {settings.reviewResponseHours}시간)
           </div>
         )}
+        {isOwner("sales") && requestBlock && <p className="text-xs font-medium text-amber-800">{requestBlock}</p>}
         {isOwner("sales") && (!review || review.rejectedReason) && (
           <button
+            disabled={!!requestBlock}
             onClick={() =>
               notify(requestOwnerReview(v.id, addDays(today, 3)).message)
             }
-            className="rounded bg-slate-900 px-3 py-1 text-white"
+            className="rounded bg-slate-900 px-3 py-1 text-white disabled:opacity-40"
           >
             {review?.rejectedReason
               ? "서류 보완 후 다시 요청"
               : "회계 검토 요청"}
           </button>
         )}
-        {isOwner("accounting") && !review && (
+        {isOwner("accounting") && (!review || review.rejectedReason) && (
           <span className="text-xs text-slate-500">
             영업이 서류를 모두 올리고 요청하면 확인할 수 있습니다.
           </span>
         )}
-        {isOwner("accounting") && review && !review.rejectedReason && (
-          <div className="flex gap-2">
+        {isOwner("accounting") && activeReview && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => notify(confirmOwner(v.id).message)}
-              className="rounded bg-slate-900 px-3 py-1 text-white"
+              disabled={unverified.length > 0}
+              title={unverified.length ? `먼저 서류를 열어 원본을 대조하세요: ${unverified.join(", ")}` : undefined}
+              className="rounded bg-slate-900 px-3 py-1 text-white disabled:opacity-40"
             >
               명의 확인
             </button>
@@ -735,6 +651,11 @@ function IssueCard({
             >
               반려
             </button>
+            {unverified.length > 0 && (
+              <span className="text-xs text-slate-600">
+                서류 이름을 눌러 원본 대조를 끝내면 확인할 수 있습니다 (남은 {unverified.length}개).
+              </span>
+            )}
           </div>
         )}
         {isOwner("sales") &&
@@ -792,8 +713,9 @@ function IssueCard({
       {ask && (
         <ReasonDialog
           {...REASON_DIALOG[ask]}
+          documents={ask === "rejectOwner" ? OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"] : undefined}
           onClose={() => setAsk(null)}
-          onConfirm={(reason) => {
+          onConfirm={(reason, docName) => {
             if (ask === "rejectInvoice" || ask === "requestInvoice") {
               notify(reviewInvoice(v.id, ask === "rejectInvoice" ? "reject" : "request", reason).message);
             } else if (ask === "claimDomestic") {
@@ -801,8 +723,7 @@ function IssueCard({
             } else if (ask === "rejectDomestic") {
               notify(rejectDomestic(v.id, reason).message);
             } else {
-              rejectOwner(v.id, reason);
-              notify("반려했습니다. 사유와 함께 영업 차례로 돌아갑니다.");
+              notify(rejectOwner(v.id, reason, docName).message);
             }
             setAsk(null);
           }}
@@ -820,7 +741,7 @@ function IssueCard({
       {open && (
         <ul className="mt-2 list-disc space-y-0.5 rounded bg-white/70 p-2 pl-5 text-xs text-slate-700">
           {issue.evidence.map((x) => (
-            <li key={x}>{x}</li>
+            <li key={x}><VinEvidence text={x} reference={v.vin} /></li>
           ))}
         </ul>
       )}

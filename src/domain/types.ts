@@ -1,7 +1,7 @@
 // 저장하는 것은 "사실"뿐이다. 상태(승인 가능, 차단 등)는 rules.ts가 매번 계산한다.
 
 export type LookupResult = "clear" | "seizure" | "mortgage" | "stolen" | "timeout";
-export type DocStatus = "missing" | "uploaded" | "verified";
+export type DocStatus = "missing" | "uploaded" | "verified" | "returned";
 export type CounterpartyType = "dealer" | "auction" | "individual";
 export type OwnerType = "individual" | "corporation" | "leaseCapital";
 export type OwnershipReason = "proxy" | "inheritance" | "corporate" | "lease";
@@ -10,6 +10,8 @@ export type SaleType = "zeroRateExport" | "domesticTaxable";
 export interface DocItem {
   name: string;
   status: DocStatus;
+  revision?: number;
+  returned?: { reason: string; at: string; requestedBy?: "sales" | "accounting" }; // 이전 저장본은 회계 요청
 }
 
 export interface DomesticDraft {
@@ -43,7 +45,7 @@ export interface Vehicle {
     ownershipReason?: OwnershipReason;
     leaseConsent?: boolean;
     ownerConfirmed?: boolean; // 회계가 명의 체크리스트를 확인함
-    ownerReview?: { requestedAt: string; plannedShipDate: string; rejectedReason?: string; rejectedAt?: string };
+    ownerReview?: { requestedAt: string; plannedShipDate: string; rejectedReason?: string; rejectedAt?: string; rejectedDoc?: string };
     paymentMethod: "transfer" | "cash";
     amount: number; // 매입가 (한도 계산 기준)
     purchasedAt: string; // 매입일 = 매입 세금계산서의 공급일. 수취 기한은 이 날짜로 정해지고 시연 기준일과 무관하다.
@@ -58,6 +60,7 @@ export interface Vehicle {
       rejection?: { reason: string; at: string };
     };
     receivedInvoice?: InvoiceLine; // 수취 후 매칭 전까지 대조할 자료
+    matchedInvoice?: { line: InvoiceLine; at: string; role: string };
     invoiceNumber?: string; // 모의 대사로 연결한 세금계산서 승인번호
     documents: DocItem[];
   };

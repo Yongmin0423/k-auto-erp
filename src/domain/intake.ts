@@ -146,7 +146,7 @@ export function invoiceProblems(v: Vehicle, d: InvoiceDraft): FieldProblem[] {
     out.push({
       field: "invoiceVin",
       kind: "conflict",
-      cause: `인보이스 VIN …${d.invoiceVin.slice(-8)}이(가) 매입한 차량 …${v.vin.slice(-8)}과 다릅니다.`,
+      cause: `인보이스 VIN ${d.invoiceVin}이(가) 매입한 차량 ${v.vin}과 다릅니다.`,
       restricted: "다른 차량을 파는 것일 수 있어 인보이스를 확정할 수 없습니다.",
       fixLabel: "매입 VIN으로 맞추기",
       fix: { invoiceVin: v.vin },

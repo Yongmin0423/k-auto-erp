@@ -1,4 +1,4 @@
-import { COUNTERPARTY_LABEL, PRIOR_PENDING_VAT } from "./checklist";
+import { activeOwnerReview, COUNTERPARTY_LABEL, PRIOR_PENDING_VAT } from "./checklist";
 import { CURRENT_TAX_PERIOD, LOAD_ALERT_DAYS, loadDeadlines, taxPeriodOf } from "./shipment";
 import { invoiceDueOf } from "./limit";
 import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unverifiedDocsOf, zeroRateEvidence } from "./rules";
@@ -22,6 +22,8 @@ export const EXCEPTION_ACTIONS = [
   "발행 예정 정정",
   "제작일 확인",
   "보완 확인",
+  "서류 교체 요청",
+  "서류 교체",
   "선적일 입력",
   "세금계산서 매칭",
   "정정본 조회",
@@ -194,8 +196,7 @@ export function vatClose(
   // 마감 전에 끝내야 하는 일. 모두 0이 되면 신고서를 만들 수 있다.
   const waitingOnAccounting = vehicles
     .filter((v) => {
-      const r = v.purchase.ownerReview;
-      return awaitingInvoiceReview(v) || unverifiedDocsOf(v).length > 0 || (r && !r.rejectedReason && !v.purchase.ownerConfirmed) || (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt);
+      return awaitingInvoiceReview(v) || unverifiedDocsOf(v).length > 0 || activeOwnerReview(v) || (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt);
     })
     .map((v) => v.id);
   const todos: CloseTodo[] = [

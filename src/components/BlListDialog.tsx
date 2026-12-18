@@ -88,7 +88,7 @@ export function BlListDialog({ onClose, onDone }: { onClose: () => void; onDone:
                         <td className="py-1.5 pl-2 whitespace-nowrap">
                           <span className="text-slate-400">{r.vehicleId}</span> {v?.model}
                         </td>
-                        <td className="font-mono whitespace-nowrap">…{r.vin.slice(-8)}</td>
+                        <td title={r.vin} className="font-mono whitespace-nowrap">…{r.vin.slice(-8)}</td>
                         <td className="whitespace-nowrap">
                           {r.shippedAt || <span className="font-medium text-amber-700">빈칸</span>}
                         </td>
