@@ -1,36 +1,118 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 중고차 수출 ERP 프로토타입
 
-## Getting Started
+> 케이오토글로벌의 차량 200대, 오늘 몇 대를 보낼 수 있을까?
 
-First, run the development server:
+풀링포레스트 2차 과제 「스마트 중고차 수출 ERP」의 프론트엔드 프로토타입입니다.
+
+- **배포:** (Vercel 배포 후 링크 추가)
+- **기획안:** 별도 제출 문서 `02_솔루션_기획안`
+
+## 무엇을 풀었나
+
+영업 총괄은 200대를 오늘 바로 보내고 싶어 합니다. 회계 팀장은 증빙 매칭과 압류·도난 조회가 끝나기 전에는 한 대도 내보낼 수 없다고 합니다. 이 프로토타입은 둘 중 한쪽을 고르지 않습니다. **위험의 종류에 따라 막는 강도를 다르게 둡니다.**
+
+| 통제 | 대상 | 화면에서 하는 일 |
+|---|---|---|
+| **선적 차단** | 도난, 미해소 압류·저당, 수출신고 미수리, 말소 미확인, 중복 VIN | 승인 버튼이 아예 없습니다. 관리자도 우회할 수 없습니다 |
+| **조건부 선적** | 장물·서류·수출신고는 모두 확인됐고 매입처의 월합계 세금계산서만 아직 오지 않은 차량 | 회계가 정한 **미수취 매입세액 한도** 안에서만 승인됩니다. 기한이 지나면 신규 조건부 승인이 멈춥니다 |
+| **자동 대조** | 매입 자료 ↔ 인보이스 ↔ 수출신고서 | 영세율은 수출신고가 뒷받침할 때만 적용됩니다. 공제가 안 되는 매입세액은 금액으로 모입니다 |
+
+시연 데이터 200대의 시작 상태는 다음과 같습니다.
+
+| 🟢 승인 가능 | 🟡 조건부 후보 | 🔧 영업 처리 필요 | 🔍 회계 확인 중 | 🔴 선적 차단 |
+|---:|---:|---:|---:|---:|
+| 143 | 30 | 15 | 2 | 10 |
+
+영업은 143대를 바로 승인하고, 한도 안에서 조건부 차량을 더합니다. 회계는 200대를 하나씩 보지 않습니다. **부가세 마감 화면의 금액**과 회계 손이 필요한 예외만 봅니다.
+
+## 화면
+
+화면은 두 장입니다. 차량 한 대를 다루는 일과 회사 전체를 보는 일로 나눴습니다. 상단에서 **역할(영업 / 회계)**을 바꾸면 기본 필터와 쓸 수 있는 버튼이 달라집니다.
+
+### ① 차량 작업 (`/`)
+
+- **선적 상태 숫자:** 🚢 선적 완료부터 🔴 선적 차단까지 7단계입니다. 숫자를 누르면 그 차량만 표에 남습니다.
+- **미수취 매입세액 한도 게이지:** 이전 선적분과 이번 조건부 승인분을 합쳐 보여줍니다.
+- **찾기·거르기:** 검색(차량 ID·VIN·차종·매입처·바이어), 바이어 필터, 기간 필터(매입일·승인일·선적일 기준), 매입가·다음 기한 정렬을 씁니다. 조건을 걸면 매입가·매출 합계가 함께 나옵니다.
+- **일괄 승인:** 승인 버튼을 누르는 순간 같은 규칙으로 다시 검사합니다. 그사이 문제가 생긴 차량은 빼고 이유를 알려줍니다.
+- **차량 상세 패널**
+  - 매입 자료와 인보이스를 나란히 대조합니다.
+  - 알람은 원인 → 제한 → 해결 버튼 순서로 보여줍니다. [근거 보기]로 계산 근거를, [재조회]로 압류·도난을 다시 확인합니다.
+  - 회계 검토 요청, 회계의 확인·반려(사유 입력), 홈택스 세금계산서 매칭, 타임라인을 이 패널에서 처리합니다.
+- **＋ 매입 등록:** VIN 조회(도난·중복·조회 실패는 확정 잠금) → 인보이스 작성(필드 옆 오류와 수정 버튼) → 모의 수출신고 결과 불러오기까지 이어집니다.
+- **B/L 선적 목록 올리기:** 승인 차량에 B/L 번호와 선적일을 붙여 🚢 선적 완료로 바꿉니다. 아직 실리지 않은 차량에는 적재 기한(수출신고 수리 후 30일)을 D-day로 셉니다.
+
+### ② 신고·통제 (`/control`)
+
+- **부가세 마감:** 금액 카드 4개가 있습니다(공제 대상 매입세액, 증빙 미수취, 공제 제외, 매출 유형 검토).
+  - 카드를 누르면 거래처별 원거래가 나오고, 그 자리에서 차량 상세를 열어 처리합니다. 처리하면 바뀐 금액을 표시합니다.
+  - 이 밖에 마감 전 남은 일, 선적일 기준 영세율 매출, 예외 처리 내역 CSV 내려받기가 있습니다.
+- **통제 설정:** 한도, 세금계산서 대기를 허용할 매입처, 회계 응답 기한을 정합니다. 설정을 바꾸면 이력이 남습니다. 수정은 회계 역할만 할 수 있습니다.
+
+## 5분 시연 순서
+
+회계 팀장의 우려 순서대로 진행합니다. 자세한 대본은 기획안 6장에 있습니다.
+
+1. **장물은 매입 단계에서 막습니다.** [＋ 매입 등록] → 예시 [도난] VIN을 넣으면 확정이 잠깁니다. 시연 뒤 [시연 데이터 초기화]를 누릅니다.
+2. **영세율은 근거가 있을 때만 적용됩니다.** 영업 처리 필요 → 매출 유형 충돌 차량 → 수출신고 근거가 ✅일 때만 영세율로 수정됩니다.
+3. **공제가 안 되는 매입은 자동으로 걸러집니다.** 특례 공제가 제외된 차량 → [근거 보기].
+4. **세금계산서를 기다리는 차량은 한도 안에서만 보냅니다.** 조건부 후보 8대를 고르면 한도 초과 안내가 나옵니다 → 7대로 조정 → 일괄 승인.
+5. **회계는 차량이 아니라 금액을 봅니다.** 역할을 회계로 바꿉니다 → ② 부가세 마감 → [증빙 미수취] → 거래처 → 차량 → 홈택스 매칭. 금액과 잔여 한도가 바뀝니다.
+6. **통제권과 증거는 회계에 있습니다.** 통제 설정을 바꾸면 조건부 후보가 바로 바뀝니다 → 예외 처리 내역 CSV를 내려받습니다.
+
+질의응답용 도구도 있습니다.
+
+- **[🧪 검증 예외 샘플 넣기]:** 신고서 불일치, 말소 미확인 같은 예외 차량 10대를 추가합니다. 기본 200대의 숫자는 그대로입니다.
+- **시연 기준일 변경:** 기한 임박·경과 알림을 재현합니다.
+
+## 실행
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # http://localhost:3000
+npm test         # 규칙 단위 테스트 (Vitest)
+npm run build    # 정적 파일로 내보내기 (out/)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Node 20 이상이 필요합니다. 서버 기능을 쓰지 않는 정적 export라 `out/` 폴더만 있으면 어디서든 열립니다.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 구현 범위
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+과제 지시대로 **백엔드·DB·실제 API 없이** 프론트엔드와 모의 데이터로만 만들었습니다.
 
-## Learn More
+- **화면에서 실제로 계산하는 것:** 사용자가 바꾸는 값에 반응해야 하는 것만 계산합니다. 선적 판정 규칙, 미수취 매입세액 한도, 통제 설정, 부가세 마감 집계가 여기에 해당합니다.
+- **결과를 모의 데이터로 미리 담은 것:** 실제 운영에서 서버나 외부 기관이 처리할 부분입니다. 압류·도난 조회, 홈택스 세금계산서 매칭, 수출신고 결과, B/L 선적 목록, 환율이 여기에 해당합니다.
+- **향후 범위:** 매입 엑셀 일괄 업로드와 업로드 대사, 바이어 입금 매칭, 수출실적명세서 초안, 로그인 기반 권한, 실제 외부 연동입니다.
 
-To learn more about Next.js, take a look at the following resources:
+작업 내용은 브라우저 `localStorage`에 저장되고, [시연 데이터 초기화]로 처음 상태로 돌아갑니다.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 코드 구조
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+src/
+├── app/
+│   ├── page.tsx           ① 차량 작업
+│   └── control/page.tsx   ② 신고·통제
+├── domain/                업무 규칙 (React와 무관한 순수 함수)
+│   ├── rules.ts           차량 판정: 차단·조건부·영업 처리·회계 확인
+│   ├── approval.ts        승인 직전 재검사
+│   ├── limit.ts           미수취 매입세액 한도, 세금계산서 수취 기한
+│   ├── vatClose.ts        부가세 마감 금액과 마감 전 남은 일
+│   ├── intake.ts          매입 등록·인보이스 검증
+│   ├── shipment.ts        적재 기한, 선적일 → 신고 기간
+│   ├── tableTools.ts      검색·기간 필터·다음 기한
+│   └── rules.test.ts      규칙 단위 테스트
+├── data/                  모의 데이터 (200대 생성, 외부 조회·B/L 결과)
+├── store/erpStore.ts      상태 저장 (Zustand)
+└── components/            상세 패널, 승인 창, 부가세 마감 패널 등
+```
 
-## Deploy on Vercel
+설계 원칙은 세 가지입니다.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- **사실만 저장하고 상태는 계산합니다.** 차량에는 조회 결과, 서류, 승인 기록 같은 사실만 저장합니다. '승인 가능', '조건부 후보' 같은 상태는 저장하지 않고 매번 규칙으로 계산합니다. 그래서 통제 설정을 바꾸면 모든 화면의 숫자가 함께 바뀝니다.
+- **규칙은 순수 함수입니다.** `domain/`은 화면 없이 테스트할 수 있습니다.
+- **목록과 승인은 같은 규칙을 씁니다.** 표에 보이는 판정과 승인 직전 재검사가 어긋나지 않습니다.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 기술 스택
+
+Next.js 16 (App Router, static export) · React 19 · TypeScript · Tailwind CSS 4 · Zustand · Vitest
