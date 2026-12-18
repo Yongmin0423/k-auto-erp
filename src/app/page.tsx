@@ -25,7 +25,7 @@ import {
 import { planApproval } from "@/domain/approval";
 import { daysBetween, dday, won } from "@/domain/format";
 import { checkRequest } from "@/domain/limit";
-import { inputVat } from "@/domain/rules";
+import { inputVat, unconfirmedSaleReason } from "@/domain/rules";
 import { LOOKUP_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
@@ -224,7 +224,7 @@ export default function VehicleWorkPage() {
       setOpenId(null);
       setToast(
         added
-          ? "검증 예외 샘플 10대(V-201~V-210)를 넣었습니다. 기본 200대의 숫자는 그대로입니다."
+          ? "검증 예외 샘플 10대(V-201~V-210)를 추가했습니다. 샘플을 빼면 기존 차량만 집계됩니다."
           : "검증 예외 샘플을 뺐습니다.",
       );
     };
@@ -807,13 +807,9 @@ export default function VehicleWorkPage() {
                     <td
                       className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" && !r.v.sale.domesticClaim ? "text-red-700" : "text-slate-600"}`}
                     >
-                      {r.v.stage === "invoiceDraft"
-                        ? r.v.sale.domesticDraft ? "국내 판매 작성 중" : "인보이스 작성 대기"
-                        : r.v.stage === "declarationWait"
-                          ? "수출신고 대기"
-                          : r.v.sale.domesticClaim
-                            ? r.v.sale.domesticClaim.confirmedAt ? "국내 매출 확정" : "국내 판매 검토 중"
-                            : SALE_TYPE_LABEL[r.v.sale.saleType]}
+                      {unconfirmedSaleReason(r.v) ?? (r.v.sale.domesticClaim
+                        ? r.v.sale.domesticClaim.confirmedAt ? "국내 매출 확정" : "국내 판매 검토 중"
+                        : SALE_TYPE_LABEL[r.v.sale.saleType])}
                     </td>
                     )}
                     {isAcc ? (

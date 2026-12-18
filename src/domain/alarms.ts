@@ -113,7 +113,7 @@ function lookupAlarm(
     return fromStages({
       id: `rights:${v.id}`, kind: "rights", risk: "stolenGoods", vehicleId: v.id,
       title: `${v.id} ${label} 미해소`, amount: v.purchase.amount, ...done,
-      actionAt: { critical: "선적 승인·대금 지급 보류 · 해제 서류를 받고 재조회하면 풀림" },
+      actionAt: { critical: "선적 승인·대금 지급 기록 보류 · 해제 서류와 정상 조회 결과 필요" },
     }, [{ date: checked, label: `${source} · ${label} 1건 · 영업 담당, 회계 참조 (대금 지급 확인)`, to: BOTH, level: "critical" }], today);
   }
   if (l.result === "timeout") {

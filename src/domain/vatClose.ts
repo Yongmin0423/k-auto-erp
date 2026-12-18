@@ -1,7 +1,7 @@
 import { activeOwnerReview, COUNTERPARTY_LABEL, PRIOR_PENDING_VAT } from "./checklist";
 import { CURRENT_TAX_PERIOD, LOAD_ALERT_DAYS, loadDeadlines, taxPeriodOf } from "./shipment";
 import { invoiceDueOf } from "./limit";
-import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unverifiedDocsOf, zeroRateEvidence } from "./rules";
+import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unconfirmedSaleReason, unverifiedDocsOf, zeroRateEvidence } from "./rules";
 import type { Approval, ControlSettings, Evaluation, SettingsChange, TimelineEvent, Vehicle } from "./types";
 
 // 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
@@ -113,7 +113,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
     const e = evaluations?.get(v.id) ?? evaluate(v, settings, vehicles);
     const p = v.purchase;
 
-    if (v.stage || (v.sale.domesticClaim?.exportDraft && !v.sale.domesticClaim.confirmedAt)) {
+    if (unconfirmedSaleReason(v)) {
       add(beforeInvoice, v.id, v.sale.amountKrw);
     }
     else if (v.sale.domesticClaim?.confirmedAt) add(domestic, v.id, Math.round(v.sale.amountKrw / 10));

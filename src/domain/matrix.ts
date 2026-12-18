@@ -1,4 +1,4 @@
-import { evaluate, inputVat } from "./rules";
+import { evaluate, inputVat, unconfirmedSaleReason } from "./rules";
 import type { ControlSettings, Evaluation, Issue, IssueCode, SaleType, Vehicle } from "./types";
 
 // 매입·매출 언밸런스 매트릭스 (기획안 4.2).
@@ -7,17 +7,19 @@ import type { ControlSettings, Evaluation, Issue, IssueCode, SaleType, Vehicle }
 // 판정은 rules.ts의 이슈를 그대로 쓴다. 매트릭스가 따로 규칙을 갖지 않으므로 차량 상세와 숫자가 어긋나지 않는다.
 
 export type PurchaseEvidence = "invoice" | "pending" | "missing" | "special";
+export type MatrixColumn = SaleType | "unconfirmed";
 
 export const EVIDENCE_ROWS: { key: PurchaseEvidence; label: string; sub: string }[] = [
   { key: "invoice", label: "세금계산서 수취", sub: "홈택스 매칭 완료" },
-  { key: "pending", label: "월합계 발급 대기", sub: "매입처가 아직 발행 전" },
-  { key: "missing", label: "현금 매입 · 발급 불가", sub: "받을 세금계산서가 없음" },
+  { key: "pending", label: "월합계 미매칭", sub: "발급 대기 또는 수취 후 대조 중" },
+  { key: "missing", label: "세금계산서 발급 불가", sub: "사유 검토 중 또는 공제 제외" },
   { key: "special", label: "개인 매입 (중고차 특례)", sub: "세금계산서 대상 아님" },
 ];
 
-export const SALE_COLUMNS: { key: SaleType; label: string }[] = [
+export const SALE_COLUMNS: { key: MatrixColumn; label: string }[] = [
   { key: "zeroRateExport", label: "영세율 수출" },
   { key: "domesticTaxable", label: "국내 과세" },
+  { key: "unconfirmed", label: "매출 미확정" },
 ];
 
 export function evidenceOf(v: Vehicle): PurchaseEvidence {
@@ -34,10 +36,11 @@ const PURCHASE_SIDE: IssueCode[] = ["INVOICE_PENDING", "INVOICE_REVIEW", "R3", "
 // 매출 쪽 어긋남: 해외 바이어인데 국내 과세(R2), 국내 판매 정정 확인 대기, 영세율인데 수출신고서가 계약과 다름
 const SALE_CONFLICT: IssueCode[] = ["R2", "DOMESTIC_CLAIM", "DECL_MISMATCH"];
 
-export type CellTone = "ok" | "watch" | "conflict";
+export type CellTone = "ok" | "watch" | "conflict" | "unconfirmed";
 
 export interface MatrixItem {
   v: Vehicle;
+  unconfirmedReason?: string;
   purchase: Issue[]; // 매입 쪽 이슈 (공제 보류·제외)
   sale: Issue[]; // 매출 유형 충돌
   domesticConfirmed: boolean; // 회계가 국내 매출로 확정 (충돌이 아니라 정리된 상태)
@@ -53,7 +56,7 @@ export interface MatrixLine {
 
 export interface MatrixCell {
   row: PurchaseEvidence;
-  col: SaleType;
+  col: MatrixColumn;
   items: MatrixItem[];
   purchaseAmount: number; // 공제 보류·제외 매입세액 합
   saleAmount: number; // 유형 충돌로 걸린 매출세액 합
@@ -75,18 +78,21 @@ export function unbalanceMatrix(
       cells.push({ row: r.key, col: c.key, items: [], purchaseAmount: 0, saleAmount: 0, lines: [], stolen: { count: 0, amount: 0 }, tone: "ok" });
     }
   }
-  const cellOf = (row: PurchaseEvidence, col: SaleType) => cells.find((x) => x.row === row && x.col === col)!;
+  const cellOf = (row: PurchaseEvidence, col: MatrixColumn) => cells.find((x) => x.row === row && x.col === col)!;
 
   for (const v of vehicles) {
     const e = evaluations?.get(v.id) ?? evaluate(v, settings, vehicles);
+    const unconfirmedReason = unconfirmedSaleReason(v);
+    const stolen = v.lookup.result === "stolen";
     const item: MatrixItem = {
       v,
-      purchase: e.issues.filter((i) => PURCHASE_SIDE.includes(i.code)),
-      sale: e.issues.filter((i) => SALE_CONFLICT.includes(i.code)),
+      unconfirmedReason,
+      purchase: stolen ? [] : e.issues.filter((i) => PURCHASE_SIDE.includes(i.code)),
+      sale: unconfirmedReason ? [] : e.issues.filter((i) => SALE_CONFLICT.includes(i.code)),
       domesticConfirmed: e.issues.some((i) => i.code === "DOMESTIC_SALE"),
-      stolenHold: v.lookup.result === "stolen" ? inputVat(v.purchase.amount) : 0,
+      stolenHold: stolen ? inputVat(v.purchase.amount) : 0,
     };
-    cellOf(evidenceOf(v), v.sale.saleType).items.push(item);
+    cellOf(evidenceOf(v), unconfirmedReason ? "unconfirmed" : v.sale.saleType).items.push(item);
   }
 
   for (const cell of cells) {
@@ -112,7 +118,9 @@ export function unbalanceMatrix(
     const stolen = cell.items.filter((it) => it.stolenHold);
     cell.stolen = { count: stolen.length, amount: stolen.reduce((a, it) => a + it.stolenHold, 0) };
     // 빨강 = 매입과 매출이 어긋남(유형 충돌), 주황 = 공제가 보류·제외된 차량이 있음, 초록 = 정상
-    cell.tone = cell.items.some((it) => it.sale.length) ? "conflict" : cell.items.some((it) => it.purchase.length) ? "watch" : "ok";
+    if (cell.col === "unconfirmed") cell.tone = "unconfirmed";
+    else if (cell.items.some((it) => it.sale.length)) cell.tone = "conflict";
+    else if (cell.items.some((it) => it.purchase.length)) cell.tone = "watch";
   }
   return cells;
 }
@@ -122,6 +130,7 @@ export function matrixTotals(cells: MatrixCell[]) {
   const conflictVehicles = cells.reduce((n, c) => n + c.items.filter((it) => it.sale.length).length, 0);
   return {
     vehicles: cells.reduce((n, c) => n + c.items.length, 0),
+    unconfirmed: cells.reduce((n, c) => c.col === "unconfirmed" ? n + c.items.length : n, 0),
     conflictVehicles,
     purchaseAmount: cells.reduce((n, c) => n + c.purchaseAmount, 0),
     saleAmount: cells.reduce((n, c) => n + c.saleAmount, 0),

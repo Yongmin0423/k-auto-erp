@@ -2,8 +2,7 @@ import { PRIOR_PENDING_VAT } from "./checklist";
 import { daysBetween, invoiceDueDate } from "./format";
 import type { Approval, ControlSettings, Vehicle } from "./types";
 
-// 기획안 5장: 미수취 매입세액 한도 = 세금계산서 없이 나간 차량의 매입세액 합계.
-// 회사가 실제로 잃을 수 있는 돈(세금계산서가 끝내 안 오면 공제 못 받는 금액)으로 위험을 잰다.
+// 기획안 4.3: 이전 선적분과 조건부 승인 차량의 미매칭 매입세액으로 한도 사용액을 계산한다.
 // 차량의 세금계산서가 홈택스에서 매칭되면 그 금액만큼 한도가 돌아온다. 통제 설정이 바뀌어도 이미 나간 차량의 차감은 유지된다.
 function isInvoiceOpen(v: Vehicle): boolean {
   return v.purchase.taxInvoice !== "verified";
