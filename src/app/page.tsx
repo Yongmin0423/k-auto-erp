@@ -13,12 +13,12 @@ import { ShipNote } from "@/components/ShipmentInfo";
 import { BUYERS } from "@/data/generate";
 import {
   DATE_BASIS_LABEL,
-  dateOf,
-  inRange,
-  matchesQuery,
+  filterAndSort,
   nextDeadline,
   presetRange,
   type DateBasis,
+  type TableFilter,
+  type TableSort,
 } from "@/domain/tableTools";
 import { planApproval } from "@/domain/approval";
 import { daysBetween, dday, won } from "@/domain/format";
@@ -27,14 +27,7 @@ import { inputVat } from "@/domain/rules";
 import { LOOKUP_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
-type Filter =
-  | "all"
-  | "accounting"
-  | "invoiceOpen"
-  | "zeroUnsure"
-  | "samples"
-  | "rejected"
-  | DisplayStatus;
+type Filter = TableFilter;
 
 const CHIPS: {
   key: Filter;
@@ -143,10 +136,7 @@ export default function VehicleWorkPage() {
   const [basis, setBasis] = useState<DateBasis>("purchasedAt");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [sort, setSort] = useState<{
-    key: "amount" | "deadline";
-    dir: 1 | -1;
-  } | null>(null);
+  const [sort, setSort] = useState<TableSort>(null);
   const toolsOn = !!(query || buyer || from || to);
   const clearAll = () => {
     setFilter("all");
@@ -178,61 +168,12 @@ export default function VehicleWorkPage() {
 
   const visible = useMemo(
     () =>
-      rows
-        .filter(
-          (r) =>
-            matchesQuery(r.v, query) &&
-            (!buyer || r.v.sale.buyer === buyer) &&
-            inRange(dateOf(r.v, r.approval, basis), from, to),
-        )
-        .filter((r) => {
-          if (filter === "all") return true;
-          if (filter === "accounting") return r.needsAccounting;
-          if (filter === "samples") return !!r.v.sample;
-          if (filter === "rejected") return !!r.rejected;
-          if (filter === "invoiceOpen")
-            return closeSets.invoiceOpen.has(r.v.id);
-          if (filter === "zeroUnsure") return closeSets.zeroUnsure.has(r.v.id);
-          return r.status === filter;
-        })
-        .sort((a, b) => {
-          if (sort) {
-            const val = (r: Row): string | number =>
-              sort.key === "amount"
-                ? r.v.purchase.amount
-                : ((isAcc ? r.focus.date : deadlineOf.get(r.v.id)?.date) ??
-                  "9999");
-            const x = val(a);
-            const y = val(b);
-            return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
-          }
-          if (!isAcc) {
-            if (!!a.rejected !== !!b.rejected)
-              return Number(!!b.rejected) - Number(!!a.rejected);
-            return (b.v.registeredAt ? b.v.id : "").localeCompare(
-              a.v.registeredAt ? a.v.id : "",
-            );
-          }
-          // 회계: 날짜가 빠른 것 → 날짜 없는 것, 같으면 관련 세액 큰 순
-          const da = a.focus.date ?? "9999";
-          const db = b.focus.date ?? "9999";
-          return da !== db
-            ? da.localeCompare(db)
-            : (b.focus.amount ?? 0) - (a.focus.amount ?? 0);
-        }),
-    [
-      rows,
-      filter,
-      closeSets,
-      isAcc,
-      query,
-      buyer,
-      basis,
-      from,
-      to,
-      sort,
-      deadlineOf,
-    ],
+      filterAndSort(
+        rows,
+        { filter, query, buyer, basis, from, to, sort, accountingView: isAcc },
+        { closeSets, deadlineOf: (id) => deadlineOf.get(id)?.date },
+      ),
+    [rows, filter, closeSets, isAcc, query, buyer, basis, from, to, sort, deadlineOf],
   );
 
   const selectable = (r: Row) =>
