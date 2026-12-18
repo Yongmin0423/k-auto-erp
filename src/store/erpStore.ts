@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { exceptionSamples, resolveSample as resolveSampleIn, SAMPLE_CASES, SAMPLE_IDS } from "@/data/exceptions";
 import { generate, RATE } from "@/data/generate";
 import { balances, type PaymentKind } from "@/domain/settlement";
+import { docMismatches } from "@/domain/documents";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { mockInvoice } from "@/data/mockInvoice";
 import { mockDeclaration, mockDocumentCheck, mockLookup } from "@/data/mockIntake";
@@ -58,7 +59,7 @@ interface ErpState {
   rejectOwner: (id: string, reason: string) => void;
   approve: (ids: string[], conditional?: { reason: string }) => ActionResult;
   uploadDoc: (id: string, docName: string) => void;
-  verifyDoc: (id: string, docName: string) => void;
+  verifyDoc: (id: string, docName: string) => ActionResult;
   recordPayment: (id: string, kind: PaymentKind, amount: number) => ActionResult;
   receiveInvoices: (ids: string[], corrected?: boolean) => ActionResult;
   matchInvoices: (ids: string[]) => ActionResult;
@@ -324,14 +325,21 @@ export const useErpStore = create<ErpState>()(
           log("서류 올림", id, `${docName} (회계 확인 전까지 '올라옴')`);
         },
 
+        // 미리보기 창의 대조와 같은 결과를 다시 확인한다. ERP와 다른 값이 있는 서류는 확인 완료할 수 없다.
         verifyDoc: (id, docName) => {
-          const doc = get().vehicles.find((v) => v.id === id)?.purchase.documents.find((d) => d.name === docName);
-          if (get().role !== "accounting" || doc?.status !== "uploaded") return;
+          const v = get().vehicles.find((x) => x.id === id);
+          const doc = v?.purchase.documents.find((d) => d.name === docName);
+          if (!v || get().role !== "accounting" || doc?.status !== "uploaded") {
+            return { ok: false, message: "회계 확인 전인 서류만 확인할 수 있습니다." };
+          }
+          const diff = docMismatches(v, docName);
+          if (diff.length) return { ok: false, message: `${docName}의 ${diff.map((d) => d.label).join(", ")}이(가) ERP와 다릅니다.` };
           patchVehicle(id, (v) => {
             v.purchase.documents = v.purchase.documents.map((d) => (d.name === docName ? { ...d, status: "verified" } : d));
             return v;
           });
-          log("보완 확인", id, `${docName} 확인`);
+          log("보완 확인", id, `${docName} 원본 대조 확인`);
+          return { ok: true, message: `${docName} 확인 완료` };
         },
 
         setManufacturedAt: (id, date) => {
@@ -575,7 +583,7 @@ export const useErpStore = create<ErpState>()(
             const ids = new Set(vehicles.map((v) => v.id));
             return { vehicles, approvals: s.approvals.filter((a) => ids.has(a.vehicleId)) };
           });
-          log("모의 해소", id === "V-210" ? "V-209" : id, `${c.resolveLabel} · 같은 규칙으로 다시 검사`);
+          log("모의 해소", id === "V-210" ? "V-209" : id, `${c.resolveLabel} · 다시 검사`);
         },
 
         updateSettings: (patch) => {

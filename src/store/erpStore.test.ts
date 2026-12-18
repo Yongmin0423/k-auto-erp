@@ -72,6 +72,25 @@ test("추가 첨부는 대조 완료까지 조건부 승인 및 매칭을 모두
   expect(ship(id)).toBe("approvable");
 });
 
+test("서류 확인은 회계만, 서류 VIN이 ERP와 다르면 확인 완료할 수 없다", () => {
+  const id = state().registerPurchase({ ...form, docs: ["자동차등록증"] }, false).id!;
+  state().uploadDoc(id, "매매계약서");
+  expect(state().verifyDoc(id, "매매계약서").ok).toBe(false); // 영업은 확인 불가
+  state().setRole("accounting");
+  useErpStore.setState((s) => ({
+    vehicles: s.vehicles.map((v) => v.id === id ? { ...v, purchase: { ...v.purchase, documentVin: "KMH11111111111111" } } : v),
+  }));
+  const blocked = state().verifyDoc(id, "매매계약서");
+  expect(blocked.ok).toBe(false);
+  expect(blocked.message).toContain("차대번호");
+  expect(vehicle(id).purchase.documents.find((d) => d.name === "매매계약서")!.status).toBe("uploaded");
+  useErpStore.setState((s) => ({
+    vehicles: s.vehicles.map((v) => v.id === id ? { ...v, purchase: { ...v.purchase, documentVin: v.vin } } : v),
+  }));
+  expect(state().verifyDoc(id, "매매계약서").ok).toBe(true);
+  expect(vehicle(id).purchase.documents.find((d) => d.name === "매매계약서")!.status).toBe("verified");
+});
+
 test("개인 매입 직후 공제액은 유지되고, 제작일과 수리일 모두 갖춰져야 공제 후보가 된다", () => {
   const id = state().registerPurchase({ ...form, counterpartyType: "individual", docs: BASE_DOCS.individual }, false).id!;
   expect(close().purchase.special.amount).toBe(0);

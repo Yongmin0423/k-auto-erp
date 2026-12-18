@@ -252,7 +252,7 @@ function review(v: Vehicle): Issue[] {
       title: "매입 서류 확인 대기",
       cause: `${unverified.join(", ")} 자동 대조 결과가 없습니다.`,
       restricted: "확인이 끝날 때까지 일반·조건부 선적 승인을 보류합니다.",
-      fix: "회계가 아래 서류에서 원본을 대조하고 확인 완료를 누릅니다.",
+      fix: "회계가 아래 서류를 열어 원본을 대조한 뒤 확인합니다.",
       evidence: [`조회 VIN ${v.vin} · 매입 서류 VIN ${p.documentVin}`, ...unverified],
     });
   }
@@ -423,7 +423,7 @@ function account(v: Vehicle): Issue[] {
         title: "중고차 특례 공제 제외",
         cause: `제작일부터 수출신고 수리일까지 ${months}개월로 1년 미만입니다.`,
         restricted: `특례 공제 ${won(credit)}을 반영하지 않습니다. 선적은 가능합니다.`,
-        fix: "규칙이 계산한 결과라 따로 확인할 필요가 없습니다. 부가세 마감의 공제 제외액에 들어갑니다.",
+        fix: "별도 조치는 필요 없습니다. 부가세 마감의 공제 제외액에 자동 반영됩니다.",
         owner: "accounting",
         amount: credit,
         evidence: [
