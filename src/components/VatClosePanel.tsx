@@ -210,7 +210,7 @@ export function VatClosePanel() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-slate-500">공제 제외는 규칙이 계산한 금액이라 차량마다 확인할 필요가 없습니다. 근거는 차량 상세의 [근거 보기]에 있습니다.</p>
+          <p className="mt-3 text-xs text-slate-500">공제 제외액은 증빙과 매입 조건으로 자동 계산한 금액입니다. 차량별 계산 근거는 차량 상세의 [근거 보기]에서 확인할 수 있습니다.</p>
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-white p-5">
@@ -247,7 +247,7 @@ export function VatClosePanel() {
             감사용 내역 내려받기 (CSV)
           </button>
         </div>
-        <p className="mb-2 text-xs text-slate-500">사람이 규칙의 결과를 바꾸거나 예외를 허용한 기록만 모았습니다. 누가·언제·무슨 근거로 했는지 남습니다.</p>
+        <p className="mb-2 text-xs text-slate-500">자동 판정을 사람이 확인·변경했거나 예외를 허용한 기록입니다. 처리자, 시각, 근거가 함께 남습니다.</p>
         {c.exceptions.length === 0 ? (
           <p className="text-xs text-slate-500">아직 예외 처리가 없습니다. 영업이 조건부 승인을 하거나 회계가 확인·반려하면 여기에 쌓입니다.</p>
         ) : (

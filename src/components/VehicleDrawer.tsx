@@ -12,6 +12,7 @@ import type { Issue, Vehicle } from "@/domain/types";
 import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
 import { InvoiceSection } from "./InvoiceSection";
 import { ShipmentInfo } from "./ShipmentInfo";
+import { DocPreviewDialog } from "./DocPreviewDialog";
 import { ReasonDialog } from "./ReasonDialog";
 import { StatusBadge } from "./StatusBadge";
 import type { Row } from "./useBoard";
@@ -61,7 +62,8 @@ export function VehicleDrawer({
     (t) => t.vehicleId === v.id,
   );
   const today = useErpStore((s) => s.today);
-  const { uploadDoc, verifyDoc, resolveSample, setManufacturedAt } = useErpStore();
+  const { uploadDoc, resolveSample, setManufacturedAt } = useErpStore();
+  const [preview, setPreview] = useState<string | null>(null);
   const pendingReasons = specialPendingReasons(v);
   const [date, setDate] = useState("");
   const review = role === "accounting" ? row.review?.issue : undefined;
@@ -76,7 +78,17 @@ export function VehicleDrawer({
               key={d.name}
               className="flex items-center justify-between gap-2"
             >
-              <span>{d.name}</span>
+              {d.status === "missing" ? (
+                <span>{d.name}</span>
+              ) : (
+                <button
+                  onClick={() => setPreview(d.name)}
+                  className="text-left text-teal-800 underline decoration-teal-300 underline-offset-2 hover:decoration-teal-800"
+                  title="서류 미리보기"
+                >
+                  {d.name}
+                </button>
+              )}
               <span className="flex items-center gap-2 text-xs">
                 {DOC_STATUS[d.status]}
                 {d.status === "missing" && role !== "accounting" && (
@@ -89,13 +101,10 @@ export function VehicleDrawer({
                 )}
                 {d.status === "uploaded" && role === "accounting" && (
                   <button
-                    onClick={() => {
-                      verifyDoc(v.id, d.name);
-                      notify(`${d.name} 확인 완료`);
-                    }}
+                    onClick={() => setPreview(d.name)}
                     className="rounded bg-slate-900 px-2 py-0.5 text-white"
                   >
-                    확인 완료
+                    열어서 확인
                   </button>
                 )}
               </span>
@@ -119,7 +128,7 @@ export function VehicleDrawer({
       {v.purchase.documents.some((d) => d.status === "uploaded") &&
         role !== "accounting" && (
           <p className="mt-2 text-xs text-slate-500">
-            올라온 서류는 회계가 [확인 완료]를 눌러야 확인이 끝납니다.
+            올라온 서류는 회계가 열어서 원본을 대조해야 확인이 끝납니다.
           </p>
         )}
     </section>
@@ -127,6 +136,9 @@ export function VehicleDrawer({
 
   return (
     <aside className="flex h-[calc(100vh-200px)] w-[460px] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
+      {preview && (
+        <DocPreviewDialog v={v} name={preview} notify={notify} onClose={() => setPreview(null)} />
+      )}
       <div className="flex items-start justify-between border-b border-slate-200 p-4">
         <div>
           <div className="text-xs text-slate-500">{v.id}</div>
@@ -181,7 +193,7 @@ export function VehicleDrawer({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
-        {review && <IssueCard key={review.code} issue={review} row={row} role={role} notify={notify} />}
+        {review && <IssueCard key={review.code} issue={review} row={row} role={role} notify={notify} openDoc={setPreview} />}
         {reviewDocs && documents}
         {v.sample && (
           <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-900">
@@ -190,7 +202,7 @@ export function VehicleDrawer({
             </div>
             {v.sample.resolved ? (
               <p className="mt-1 text-xs">
-                원인을 해소했습니다(모의). 같은 규칙으로 다시 검사한 결과가 위
+                원인을 해소했습니다(모의). 다시 검사한 결과가 위
                 선적 상태입니다.
               </p>
             ) : (
@@ -271,6 +283,7 @@ export function VehicleDrawer({
             row={row}
             role={role}
             notify={notify}
+            openDoc={setPreview}
           />
         ))}
 
@@ -484,11 +497,13 @@ function IssueCard({
   row,
   role,
   notify,
+  openDoc,
 }: {
   issue: Issue;
   row: Row;
   role: Role;
   notify: (m: string) => void;
+  openDoc: (name: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [ask, setAsk] = useState<
@@ -665,7 +680,14 @@ function IssueCard({
             );
             return (
               <div key={d}>
-                {has?.status === "verified" ? "✅" : has ? "📎" : "❌"} {d}
+                {has?.status === "verified" ? "✅" : has ? "📎" : "❌"}{" "}
+                {has ? (
+                  <button onClick={() => openDoc(d)} className="underline decoration-slate-400 underline-offset-2 hover:text-teal-800">
+                    {d}
+                  </button>
+                ) : (
+                  d
+                )}
                 {has && has.status !== "verified" && (
                   <span className="text-slate-500"> (대조 전)</span>
                 )}

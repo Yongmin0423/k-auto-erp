@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApproveDialog } from "@/components/ApproveDialog";
+import { BlListDialog } from "@/components/BlListDialog";
 import { PurchaseDialog } from "@/components/PurchaseDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useBoard, type DisplayStatus, type Row } from "@/components/useBoard";
@@ -18,7 +19,10 @@ import {
   presetRange,
   type DateBasis,
 } from "@/domain/tableTools";
+import { planApproval } from "@/domain/approval";
 import { daysBetween, dday, won } from "@/domain/format";
+import { checkRequest } from "@/domain/limit";
+import { inputVat } from "@/domain/rules";
 import { LOOKUP_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import { useErpStore } from "@/store/erpStore";
 
@@ -28,6 +32,7 @@ type Filter =
   | "invoiceOpen"
   | "zeroUnsure"
   | "samples"
+  | "rejected"
   | DisplayStatus;
 
 const CHIPS: {
@@ -106,9 +111,11 @@ function AccountingAction({ row, open }: { row: Row; open: () => void }) {
 export default function VehicleWorkPage() {
   const role = useErpStore((s) => s.role);
   const toggleSamples = useErpStore((s) => s.toggleSamples);
-  const loadBlList = useErpStore((s) => s.loadBlList);
   const settings = useErpStore((s) => s.settings);
   const today = useErpStore((s) => s.today);
+  const vehicles = useErpStore((s) => s.vehicles);
+  const approvals = useErpStore((s) => s.approvals);
+  const lookingUp = useErpStore((s) => s.lookingUp);
   const {
     rows,
     counts,
@@ -127,6 +134,7 @@ export default function VehicleWorkPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [buying, setBuying] = useState(false);
+  const [blOpen, setBlOpen] = useState(false);
   const [toast, setToast] = useState("");
 
   // 표에서 찾고 거르는 도구 (상태 칩과 함께 걸린다)
@@ -181,6 +189,7 @@ export default function VehicleWorkPage() {
           if (filter === "all") return true;
           if (filter === "accounting") return r.needsAccounting;
           if (filter === "samples") return !!r.v.sample;
+          if (filter === "rejected") return !!r.rejected;
           if (filter === "invoiceOpen")
             return closeSets.invoiceOpen.has(r.v.id);
           if (filter === "zeroUnsure") return closeSets.zeroUnsure.has(r.v.id);
@@ -231,6 +240,7 @@ export default function VehicleWorkPage() {
     (r.status === "approvable" || r.status === "conditional");
   const selectedRows = rows.filter((r) => selected.has(r.v.id));
   const visibleSelectable = visible.filter(selectable);
+  const visibleApprovable = visibleSelectable.filter((r) => r.status === "approvable");
   const allChecked =
     visibleSelectable.length > 0 &&
     visibleSelectable.every((r) => selected.has(r.v.id));
@@ -262,6 +272,15 @@ export default function VehicleWorkPage() {
 
   const usedPct = Math.min(100, (limit.used / limit.total) * 100);
   const priorPct = (limit.prior / limit.total) * 100;
+  // 선택한 조건부 후보가 한도를 얼마나 쓰는지 승인 전에 보여준다. 승인 창·실제 승인과 같은 판정(planApproval)을 쓴다.
+  const pick = useMemo(() => {
+    if (role !== "sales" || !selected.size) return null;
+    const { conditional } = planApproval([...selected], vehicles, approvals, settings, { today, lookingUp });
+    if (!conditional.length) return null;
+    const check = checkRequest(conditional.map((v) => inputVat(v.purchase.amount)), limit.available);
+    return { count: conditional.length, ...check };
+  }, [role, selected, vehicles, approvals, settings, today, lookingUp, limit.available]);
+  const pickPct = pick ? (Math.min(pick.total, limit.available) / limit.total) * 100 : 0;
 
   return (
     <div className="space-y-4">
@@ -364,6 +383,20 @@ export default function VehicleWorkPage() {
               </button>
             ))}
           </section>
+          {rejectedCount > 0 && (
+            <section className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">
+              <span className="font-medium">↩ 회계 반려 {rejectedCount}건</span>
+              <span className="text-red-700">
+                회계가 사유와 함께 돌려보냈습니다. 사유를 확인하고 보완한 뒤 다시 요청하세요.
+              </span>
+              <button
+                onClick={() => setFilter(filter === "rejected" ? "all" : "rejected")}
+                className="ml-auto rounded-md border border-red-300 bg-white px-3 py-1 text-xs font-medium hover:bg-red-100"
+              >
+                {filter === "rejected" ? "전체 보기" : "반려 건만 보기"}
+              </button>
+            </section>
+          )}
         </>
       )}
 
@@ -373,10 +406,22 @@ export default function VehicleWorkPage() {
             <span title="회계가 신고·통제 › 통제 설정에서 정합니다">
               미수취 매입세액 한도
             </span>
-            <span className="whitespace-nowrap">
-              <b className="text-slate-900">잔여 {won(limit.available)}</b> /{" "}
-              {won(limit.total)}
-            </span>
+            {!pick ? (
+              <span className="whitespace-nowrap">
+                <b className="text-slate-900">잔여 {won(limit.available)}</b> /{" "}
+                {won(limit.total)}
+              </span>
+            ) : pick.ok ? (
+              <span className="whitespace-nowrap text-amber-800" aria-live="polite">
+                선택 조건부 {pick.count}대 +{won(pick.total)} → 승인 후 잔여{" "}
+                <b>{won(pick.remaining)}</b>
+              </span>
+            ) : (
+              <span className="whitespace-nowrap font-medium text-red-700" aria-live="polite">
+                선택 조건부 {pick.count}대 {won(pick.total)} · 한도{" "}
+                {won(pick.over)} 초과
+              </span>
+            )}
           </div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
             <div className="flex h-full">
@@ -390,11 +435,33 @@ export default function VehicleWorkPage() {
                 style={{ width: `${usedPct - priorPct}%` }}
                 title="이번 조건부 승인"
               />
+              {pick && (
+                <div
+                  className={`transition-[width] ${pick.ok ? "" : "bg-red-500"}`}
+                  style={{
+                    width: `${pickPct}%`,
+                    backgroundImage: pick.ok
+                      ? "repeating-linear-gradient(135deg, #fbbf24 0 4px, #fde68a 4px 8px)"
+                      : undefined,
+                  }}
+                  title="선택한 조건부 후보 (승인 전)"
+                />
+              )}
             </div>
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            사용 {won(limit.used)} = 이전 선적분 {won(limit.prior)} + 이번
-            조건부 {won(limit.reserved)}
+            {pick && !pick.ok ? (
+              <span className="text-red-700">
+                잔여 {won(limit.available)}로는 {pick.fit}대까지 승인할 수
+                있습니다. 조건부 {pick.count - pick.fit}대를 빼세요.
+              </span>
+            ) : (
+              <>
+                사용 {won(limit.used)} = 이전 선적분 {won(limit.prior)} + 이번
+                조건부 {won(limit.reserved)}
+                {pick && ` · 선택 ${won(pick.total)} (승인 전)`}
+              </>
+            )}
           </div>
           {deadlines.overdue.length > 0 && (
             <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800">
@@ -451,7 +518,10 @@ export default function VehicleWorkPage() {
         <div className="ml-auto flex items-center gap-2 text-xs">
           {role === "sales" && counts.approved > 0 && (
             <button
-              onClick={() => setToast(loadBlList().message)}
+              onClick={() => {
+                setToast("");
+                setBlOpen(true);
+              }}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm"
               title="포워더가 보낸 B/L 선적 목록(모의)을 올려 VIN으로 B/L 번호와 선적일을 붙입니다"
             >
@@ -585,6 +655,20 @@ export default function VehicleWorkPage() {
             {selectedRows.filter((r) => r.status === "conditional").length})
           </span>
           <button
+            disabled={!visibleApprovable.length || visibleApprovable.every((r) => selected.has(r.v.id))}
+            onClick={() =>
+              setSelected((s) => {
+                const n = new Set(s);
+                visibleApprovable.forEach((r) => n.add(r.v.id));
+                return n;
+              })
+            }
+            title="표에 보이는 승인 가능 차량을 모두 고릅니다. 조건부는 한도를 보며 체크박스로 고르세요."
+            className="rounded border border-slate-500 px-3 py-1 text-slate-100 hover:bg-slate-800 disabled:opacity-40"
+          >
+            승인 가능 {visibleApprovable.length}대 모두 선택
+          </button>
+          <button
             disabled={!selected.size}
             onClick={() => setApproving(true)}
             className="ml-auto rounded bg-white px-3 py-1 font-medium text-slate-900 disabled:opacity-40"
@@ -688,7 +772,7 @@ export default function VehicleWorkPage() {
                   <tr
                     key={r.v.id}
                     onClick={() => setOpenId(r.v.id)}
-                    className={`cursor-pointer hover:bg-slate-50 ${openId === r.v.id ? "bg-slate-100" : ""}`}
+                    className={`cursor-pointer hover:bg-slate-50 ${openId === r.v.id ? "bg-slate-100" : r.rejected ? "bg-red-50/60" : ""} ${r.rejected ? "shadow-[inset_3px_0_0_#dc2626]" : ""}`}
                   >
                     {!isAcc && <td
                       className="px-3 py-2"
@@ -801,10 +885,10 @@ export default function VehicleWorkPage() {
                       </td>
                     )}
                     <td
-                      className="px-2 py-2 text-xs whitespace-nowrap text-slate-600"
+                      className="min-w-[130px] px-2 py-2 text-xs text-slate-600"
                       title={
                         r.rejected
-                          ? `반려 사유: ${r.rejected.reason}`
+                          ? `${r.rejected.what} 반려 · ${r.rejected.at}\n사유: ${r.rejected.reason}`
                           : undefined
                       }
                     >
@@ -814,16 +898,24 @@ export default function VehicleWorkPage() {
                         <ShipNote r={r} today={today} hideLoad />
                       )}
                       {r.rejected && (
-                        <span className="mr-1 rounded bg-red-50 px-1.5 py-0.5 font-medium text-red-700 ring-1 ring-red-200">
-                          ↩ 반려 · {r.rejected.what}
+                        <span className="mr-1 rounded bg-red-50 px-1.5 py-0.5 font-medium whitespace-nowrap text-red-700 ring-1 ring-red-200">
+                          ↩ 회계 반려
                         </span>
                       )}
-                      {first ? first.title : ""}
-                      {r.e.issues.length > 1 && (
-                        <span className="text-slate-400">
-                          {" "}
-                          외 {r.e.issues.length - 1}
-                        </span>
+                      {r.rejected ? (
+                        <div className="mt-0.5 max-w-[130px] truncate text-red-700">
+                          {r.rejected.what}: {r.rejected.reason}
+                        </div>
+                      ) : (
+                        <>
+                          {first ? first.title : ""}
+                          {r.e.issues.length > 1 && (
+                            <span className="text-slate-400">
+                              {" "}
+                              외 {r.e.issues.length - 1}
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
@@ -847,6 +939,15 @@ export default function VehicleWorkPage() {
         )}
       </div>
 
+      {blOpen && (
+        <BlListDialog
+          onClose={() => setBlOpen(false)}
+          onDone={(message) => {
+            setBlOpen(false);
+            setToast(message);
+          }}
+        />
+      )}
       {buying && (
         <PurchaseDialog
           onClose={() => setBuying(false)}
