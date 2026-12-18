@@ -10,7 +10,7 @@ import { mockDeclaration, mockDocumentCheck, mockLookup } from "@/data/mockIntak
 import { mockBlList } from "@/data/mockShipment";
 import { loadDeadlineOf, taxPeriodOf } from "@/domain/shipment";
 import { canConfirmPurchase, invoiceProblems, missingPurchaseFields, nextVehicleId, vehicleFromPurchase, vinProblem, type InvoiceDraft, type PurchaseForm } from "@/domain/intake";
-import { COUNTERPARTY_LABEL, DEFAULT_SETTINGS, OWNERSHIP_DOCS } from "@/domain/checklist";
+import { activeOwnerReview, ownerReplacementPending, baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, DEFAULT_SETTINGS, isBaseDoc, ownerRequestBlock, OWNERSHIP_DOCS } from "@/domain/checklist";
 import { addDays as shiftDate, addHoursStamp, nowStamp, won } from "@/domain/format";
 import { checkRequest, invoiceDueOf, limitUsage } from "@/domain/limit";
 import { exclusionSummary, planApproval } from "@/domain/approval";
@@ -27,6 +27,9 @@ export const ROLE_LABEL: Record<Role, string> = {
 
 // 시연 기준일. 날짜 이동 버튼으로 기한 알림을 재현한다.
 export const DEMO_START_DATE = "2026-12-17";
+
+// 상단 시연 도구에서 샘플을 넣고 뺐다는 알림. 차량 작업 화면이 필터와 안내를 맞춘다.
+export const SAMPLES_TOGGLED = "erp:samples-toggled";
 
 export interface ActionResult {
   ok: boolean;
@@ -56,9 +59,11 @@ interface ErpState {
   rejectDomestic: (id: string, reason: string) => ActionResult;
   requestOwnerReview: (id: string, plannedShipDate: string) => ActionResult;
   confirmOwner: (id: string) => ActionResult;
-  rejectOwner: (id: string, reason: string) => void;
+  rejectOwner: (id: string, reason: string, docName: string) => ActionResult;
+  requestDocReplacement: (id: string, docName: string, reason: string) => ActionResult;
+  returnDoc: (id: string, docName: string, reason: string) => ActionResult;
   approve: (ids: string[], conditional?: { reason: string }) => ActionResult;
-  uploadDoc: (id: string, docName: string) => void;
+  uploadDoc: (id: string, docName: string) => ActionResult;
   verifyDoc: (id: string, docName: string) => ActionResult;
   recordPayment: (id: string, kind: PaymentKind, amount: number) => ActionResult;
   receiveInvoices: (ids: string[], corrected?: boolean) => ActionResult;
@@ -107,6 +112,32 @@ export const useErpStore = create<ErpState>()(
         }));
       const patchVehicle = (id: string, fn: (v: Vehicle) => Vehicle) =>
         set((s) => ({ vehicles: s.vehicles.map((v) => (v.id === id ? fn(structuredClone(v)) : v)) }));
+
+      const locked = (v: Vehicle) => !!v.shipment || get().approvals.some(a => a.vehicleId === v.id);
+
+      // 서류의 현재 확인만 해제한다. 교체 사유와 종전 확인 기록은 차량 이력에 남긴다.
+      const requestReplacement = (id: string, docName: string, reason: string, requester: Role): ActionResult => {
+        const v = get().vehicles.find(x => x.id === id);
+        const doc = v?.purchase.documents.find(d => d.name === docName);
+        const sales = requester === "sales";
+        if (!v || !doc || get().role !== requester || locked(v) || !reason.trim() ||
+            (sales ? doc.status !== "verified" :
+              !isBaseDoc(v, docName) || (doc.status !== "uploaded" && doc.status !== "verified"))) {
+          return { ok: false, message: "현재 이 서류의 교체를 요청할 수 없습니다." };
+        }
+        const at = nowStamp(get().today);
+        patchVehicle(id, x => {
+          const target = x.purchase.documents.find(d => d.name === docName)!;
+          target.status = "returned";
+          target.returned = { reason: reason.trim(), at, requestedBy: requester };
+          if (!isBaseDoc(x, docName)) x.purchase.ownerConfirmed = false;
+          return x;
+        });
+        log("서류 교체 요청", id, `${docName} · ${doc.revision ?? 1}차 사본 · ${reason.trim()}`);
+        return { ok: true, message: sales
+          ? `${docName} 교체 요청을 기록했습니다. 새 사본을 올려 주세요.`
+          : `${docName} 교체를 영업에 요청했습니다.` };
+      };
 
       return {
         ...fresh(),
@@ -221,10 +252,14 @@ export const useErpStore = create<ErpState>()(
 
         // 체크리스트 서류가 모두 올라와야 회계에 요청할 수 있다. 회계는 완성된 건만 받는다.
         requestOwnerReview: (id, plannedShipDate) => {
-          const v = get().vehicles.find((x) => x.id === id)!;
-          const docs = OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"];
-          const missing = docs.filter((d) => !v.purchase.documents.find((x) => x.name === d && x.status !== "missing"));
-          if (missing.length) return { ok: false, message: `먼저 체크리스트 서류를 올려 주세요: ${missing.join(", ")}` };
+          const v = get().vehicles.find(x => x.id === id);
+          if (!v || get().role !== "sales" || locked(v) || v.purchase.ownerConfirmed ||
+              v.purchase.registeredOwner === v.purchase.counterpartyName ||
+              (v.purchase.ownerReview && !v.purchase.ownerReview.rejectedReason)) {
+            return { ok: false, message: "현재 명의 검토를 요청할 수 없습니다." };
+          }
+          const blocked = ownerRequestBlock(v);
+          if (blocked) return { ok: false, message: blocked };
           const requestedAt = nowStamp(get().today);
           patchVehicle(id, (x) => {
             x.purchase.ownerReview = { requestedAt, plannedShipDate };
@@ -237,26 +272,41 @@ export const useErpStore = create<ErpState>()(
         confirmOwner: (id) => {
           const v = get().vehicles.find((x) => x.id === id)!;
           const docs = OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"];
+          if (get().role !== "accounting") return { ok: false, message: "명의 확인은 회계만 할 수 있습니다." };
+          if (!activeOwnerReview(v) || locked(v)) {
+            return { ok: false, message: "영업의 검토 요청 후 확인할 수 있습니다." };
+          }
           const missing = docs.filter((d) => !v.purchase.documents.find((x) => x.name === d && x.status !== "missing"));
           if (missing.length) return { ok: false, message: `체크리스트 서류가 없습니다: ${missing.join(", ")}` };
+          // 서류마다 열어서 원본 대조(verifyDoc)를 끝낸 뒤에만 명의를 확인한다. 버튼 하나로 일괄 '확인 완료' 처리하지 않는다.
+          const unverified = docs.filter((d) => v.purchase.documents.find((x) => x.name === d)?.status !== "verified");
+          if (unverified.length) return { ok: false, message: `먼저 서류를 열어 원본을 대조하세요: ${unverified.join(", ")}` };
           patchVehicle(id, (x) => {
             x.purchase.ownerConfirmed = true;
-            x.purchase.documents = x.purchase.documents.map((d) => (docs.includes(d.name) ? { ...d, status: "verified" } : d));
             return x;
           });
-          log("명의 확인", id, `체크리스트 ${docs.length}/${docs.length} 확인`);
+          log("명의 확인", id, `체크리스트 ${docs.length}/${docs.length} 원본 대조 완료`);
           return { ok: true, message: "명의 확인 완료. 선적 판정을 다시 계산했습니다." };
         },
 
-        rejectOwner: (id, reason) => {
-          patchVehicle(id, (v) => {
-            if (v.purchase.ownerReview) {
-              v.purchase.ownerReview.rejectedReason = reason;
-              v.purchase.ownerReview.rejectedAt = nowStamp(get().today);
-            }
-            return v;
+        rejectOwner: (id, reason, docName) => {
+          const v = get().vehicles.find(x => x.id === id);
+          const review = v && activeOwnerReview(v);
+          if (!v || locked(v) || get().role !== "accounting" || !review || !reason.trim() ||
+              !OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"].includes(docName) ||
+              !v.purchase.documents.some(d => d.name === docName && d.status !== "missing")) {
+            return { ok: false, message: "검토 중인 명의 서류와 반려 사유를 확인하세요." };
+          }
+          const at = nowStamp(get().today);
+          patchVehicle(id, x => {
+            x.purchase.ownerReview = { ...review, rejectedReason: reason, rejectedAt: at, rejectedDoc: docName };
+            const doc = x.purchase.documents.find(d => d.name === docName)!;
+            doc.status = "returned";
+            doc.returned = { reason, at, requestedBy: "accounting" };
+            return x;
           });
-          log("명의 확인 반려", id, reason);
+          log("명의 확인 반려", id, `${docName} · ${reason}`);
+          return { ok: true, message: `${docName} 교체를 영업에 요청했습니다.` };
         },
 
         // 최종 승인 단계의 재검사: 누르는 순간 목록과 같은 규칙으로 다시 평가해 승인 가능/조건부만 승인한다.
@@ -317,28 +367,62 @@ export const useErpStore = create<ErpState>()(
           };
         },
 
+        requestDocReplacement: (id, name, reason) => requestReplacement(id, name, reason, "sales"),
+        returnDoc: (id, name, reason) => requestReplacement(id, name, reason, "accounting"),
+
         uploadDoc: (id, docName) => {
-          patchVehicle(id, (v) => {
-            v.purchase.documents = v.purchase.documents.map((d) => (d.name === docName ? { ...d, status: "uploaded" } : d));
-            return v;
+          const v = get().vehicles.find(x => x.id === id);
+          const doc = v && (isBaseDoc(v, docName) ? baseDocuments(v) : v.purchase.documents).find(d => d.name === docName);
+          if (!v || !doc || get().role !== "sales" || locked(v) || doc.status === "verified") {
+            return { ok: false, message: "영업은 승인 전 미첨부·확인 전·반려 서류만 올릴 수 있습니다." };
+          }
+          const replace = doc.status !== "missing";
+          const revision = replace ? (doc.revision ?? 1) + 1 : 1;
+          patchVehicle(id, x => {
+            const p = x.purchase;
+            const target = p.documents.find(d => d.name === docName);
+            if (target) {
+              target.status = "uploaded";
+              target.revision = revision;
+              // 재검토 화면에서 교체 사유를 함께 보여주고 확인이 끝나면 이력에만 남긴다.
+            } else {
+              p.documents.push({ name: docName, status: "uploaded", revision });
+            }
+            if (!isBaseDoc(x, docName) && doc.status === "returned" && doc.returned?.requestedBy === "sales"
+                && !ownerReplacementPending(x) && !p.ownerReview?.rejectedReason) {
+              p.ownerReview = {
+                requestedAt: nowStamp(get().today),
+                plannedShipDate: p.ownerReview?.plannedShipDate ?? shiftDate(get().today, 3),
+              };
+            }
+            // 구버전 반려 건은 대상 서류를 저장하지 않았다. 첫 명의 서류 교체를 보완으로 본다.
+            if (p.ownerReview?.rejectedReason && !p.ownerReview.rejectedDoc && !isBaseDoc(x, docName)) {
+              p.ownerReview.rejectedDoc = docName;
+            }
+            // 등록증 오기 샘플에서만 모의 정정본을 제공한다. 일반 업로드는 VIN을 바꾸지 않는다.
+            if (v.sample && v.id === "V-206" && docName === "자동차등록증") p.documentVin = v.vin;
+            return x;
           });
-          log("서류 올림", id, `${docName} (회계 확인 전까지 '올라옴')`);
+          log(replace ? "서류 교체" : "서류 올림", id, `${docName} · 모의 사본 ${revision}차 · 회계 확인 대기`);
+          return { ok: true, message: `${docName} ${revision}차 사본을 올렸습니다. 회계 확인이 필요합니다.` };
         },
 
         // 미리보기 창의 대조와 같은 결과를 다시 확인한다. ERP와 다른 값이 있는 서류는 확인 완료할 수 없다.
         verifyDoc: (id, docName) => {
           const v = get().vehicles.find((x) => x.id === id);
           const doc = v?.purchase.documents.find((d) => d.name === docName);
-          if (!v || get().role !== "accounting" || doc?.status !== "uploaded") {
+          if (!v || locked(v) || get().role !== "accounting" || !doc || !canVerifyDoc(v, doc)) {
             return { ok: false, message: "회계 확인 전인 서류만 확인할 수 있습니다." };
           }
           const diff = docMismatches(v, docName);
           if (diff.length) return { ok: false, message: `${docName}의 ${diff.map((d) => d.label).join(", ")}이(가) ERP와 다릅니다.` };
           patchVehicle(id, (v) => {
-            v.purchase.documents = v.purchase.documents.map((d) => (d.name === docName ? { ...d, status: "verified" } : d));
+            const target = v.purchase.documents.find(d => d.name === docName)!;
+            target.status = "verified";
+            delete target.returned;
             return v;
           });
-          log("보완 확인", id, `${docName} 원본 대조 확인`);
+          log("보완 확인", id, `${docName} ${doc.revision ?? 1}차 사본 원본 대조 확인`);
           return { ok: true, message: `${docName} 확인 완료` };
         },
 
@@ -435,7 +519,7 @@ export const useErpStore = create<ErpState>()(
               (restored ? ` · 한도 ${won(restored)} 복구` : "");
             events.push({ id: timeline.length + events.length + 1, vehicleId: v.id, role: ROLE_LABEL[role],
               at, action: "세금계산서 매칭", detail });
-            return { ...v, purchase: { ...v.purchase, taxInvoice: "verified", invoiceNumber: line.number, receivedInvoice: undefined } };
+            return { ...v, purchase: { ...v.purchase, taxInvoice: "verified", invoiceNumber: line.number, matchedInvoice: { line, at, role: ROLE_LABEL[role] }, receivedInvoice: undefined } };
           });
           if (!events.length) return { ok: false, message: "수취 자료와 매입 내역이 일치하는 미매칭 건이 없습니다." };
           const before = limitUsage(vehicles, approvals, settings).available;

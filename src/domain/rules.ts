@@ -1,4 +1,4 @@
-import { BASE_DOCS, COUNTERPARTY_LABEL, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "./checklist";
+import { activeOwnerReview, ownerReplacementPending, baseDocuments, BASE_DOCS, COUNTERPARTY_LABEL, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "./checklist";
 import { invoiceDueDate, monthsBetween, won } from "./format";
 import type { ControlSettings, Evaluation, Issue, ShipStatus, Vehicle } from "./types";
 
@@ -14,7 +14,7 @@ const LEVEL_TO_SHIP: Record<Issue["level"], ShipStatus | null> = {
 };
 
 const HARD_GATE_TEXT = "이 차단은 대표·관리자 권한으로도 해제할 수 없습니다.";
-const tail = (vin: string) => (vin ? `…${vin.slice(-8)}` : "(없음)");
+const fullVin = (vin: string) => vin || "(없음)";
 
 // 같은 차량이 두 번 선적되지 않게: 이 VIN을 가진 다른 차량
 export function duplicatesOf(v: Vehicle, all: Vehicle[]): Vehicle[] {
@@ -154,8 +154,8 @@ function review(v: Vehicle): Issue[] {
   // 인보이스 작성 전이면 매입 서류 VIN만 본다 (인보이스 VIN 오류는 작성 화면에서 확정 전에 막는다).
   if (p.documentVin !== v.vin || (!v.stage && v.sale.invoiceVin !== v.vin)) {
     const lines = [
-      `${p.documentVin === v.vin ? "✅" : "❌"} 매입 서류 VIN ${tail(p.documentVin)} / 조회 VIN ${tail(v.vin)}`,
-      `${v.sale.invoiceVin === v.vin ? "✅" : "❌"} 인보이스 VIN ${tail(v.sale.invoiceVin)} / 조회 VIN ${tail(v.vin)}`,
+      `${p.documentVin === v.vin ? "✅" : "❌"} 매입 서류 VIN ${fullVin(p.documentVin)} / 조회 VIN ${fullVin(v.vin)}`,
+      `${v.sale.invoiceVin === v.vin ? "✅" : "❌"} 인보이스 VIN ${fullVin(v.sale.invoiceVin)} / 조회 VIN ${fullVin(v.vin)}`,
     ];
     out.push({
       code: "R1",
@@ -224,19 +224,21 @@ function review(v: Vehicle): Issue[] {
   if (p.counterpartyName !== p.registeredOwner && p.ownerType !== "leaseCapital" && !p.ownerConfirmed) {
     const reason = p.ownershipReason ?? "proxy";
     const docs = OWNERSHIP_DOCS[reason];
-    const have = docs.filter((d) => p.documents.find((x) => x.name === d && x.status !== "missing"));
+    const have = docs.filter((d) => p.documents.find((x) => x.name === d && x.status !== "missing" && x.status !== "returned"));
     out.push({
       code: "OWNER_MISMATCH",
       level: "review",
       title: "명의 불일치",
       cause: `판 사람(${p.counterpartyName})과 등록상 소유자(${p.registeredOwner})가 다릅니다. 사유: ${OWNERSHIP_REASON_LABEL[reason]}`,
       restricted: "회계가 사유별 서류를 확인하기 전까지 선적 승인을 보류합니다.",
-      fix: !p.ownerReview
+      fix: ownerReplacementPending(v)
+        ? "영업이 요청한 명의 서류의 교체본을 올려 주세요."
+        : !p.ownerReview
         ? "영업이 체크리스트 서류를 모두 올리고 [회계 검토 요청]을 보냅니다. 회계가 체크리스트로 확인합니다."
         : p.ownerReview.rejectedReason
           ? `회계가 반려했습니다(${p.ownerReview.rejectedReason}). 영업이 서류를 보완해 다시 요청합니다.`
           : "회계 확인 중입니다. 영업은 다른 차량을 계속 진행합니다.",
-      owner: p.ownerReview && !p.ownerReview.rejectedReason ? "accounting" : "sales",
+      owner: activeOwnerReview(v) ? "accounting" : "sales",
       evidence: [
         `필수 서류 ${have.length}/${docs.length}: ${docs.map((d) => (have.includes(d) ? `✅ ${d}` : `❌ ${d}`)).join(" · ")}`,
         "직무 분리: 거래를 성사시키는 영업이 아닌 회계가 확인",
@@ -250,7 +252,7 @@ function review(v: Vehicle): Issue[] {
     out.push({
       code: "DOC_UNVERIFIED", level: "review", owner: "accounting",
       title: "매입 서류 확인 대기",
-      cause: `${unverified.join(", ")} 자동 대조 결과가 없습니다.`,
+      cause: `${unverified.join(", ")} · 회계의 원본 대조가 필요합니다.`,
       restricted: "확인이 끝날 때까지 일반·조건부 선적 승인을 보류합니다.",
       fix: "회계가 아래 서류를 열어 원본을 대조한 뒤 확인합니다.",
       evidence: [`조회 VIN ${v.vin} · 매입 서류 VIN ${p.documentVin}`, ...unverified],
@@ -275,13 +277,24 @@ function review(v: Vehicle): Issue[] {
       ],
     });
   }
+  const returned = p.documents.filter(d => d.status === "returned" &&
+    (BASE_DOCS[p.counterpartyType].includes(d.name) || d.returned?.requestedBy === "sales"));
+  if (returned.length) {
+    out.push({
+      code: "DOC_RETURNED", level: "review", owner: "sales", title: "서류 교체 필요",
+      cause: returned.map(d => `${d.name} · ${d.returned?.reason}`).join(", "),
+      restricted: "회계가 교체본을 다시 확인할 때까지 선적 승인을 보류합니다.",
+      fix: "아래 서류에서 교체본을 올려 주세요.",
+      evidence: returned.map(d => `${d.name} · ${d.returned?.at} ${d.returned?.requestedBy === "sales" ? "영업" : "회계"} 요청`),
+    });
+  }
   return out;
 }
 
-export function unverifiedDocsOf(v: Vehicle) {
+export function unverifiedDocsOf(v: Vehicle, includeReturned = false) {
   const p = v.purchase;
   return BASE_DOCS[p.counterpartyType].filter((name) =>
-    p.documents.some((d) => d.name === name && d.status === "uploaded"));
+    p.documents.some((d) => d.name === name && (d.status === "uploaded" || (includeReturned && d.status === "returned"))));
 }
 
 export function awaitingInvoiceReview(v: Vehicle) {
@@ -297,7 +310,7 @@ export function specialPendingReasons(v: Vehicle): string[] {
   const p = v.purchase;
   if (p.deductionMethod !== "usedCarSpecial") return [];
   const reasons = [];
-  if (missingDocsOf(v).length || unverifiedDocsOf(v).length) reasons.push("필수 서류");
+  if (missingDocsOf(v).length || unverifiedDocsOf(v, true).length) reasons.push("필수 서류");
   if (p.documentVin !== v.vin) reasons.push("매입 서류 VIN");
   if (p.ownerType === "leaseCapital" ? !p.leaseConsent : p.counterpartyName !== p.registeredOwner && !p.ownerConfirmed) reasons.push("소유권");
   if (needsManufactureDate(v)) reasons.push("제작일");
@@ -310,7 +323,7 @@ export function specialPendingReasons(v: Vehicle): string[] {
 // 필수 목록에 있는데 올라오지 않은 서류 + 목록에 '없음'으로 표시된 서류
 export function missingDocsOf(v: Vehicle): string[] {
   const docs = v.purchase.documents;
-  const required = BASE_DOCS[v.purchase.counterpartyType].filter((name) => !docs.some((d) => d.name === name && d.status !== "missing"));
+  const required = baseDocuments(v).filter(d => d.status === "missing").map(d => d.name);
   const listed = docs.filter((d) => d.status === "missing" && !required.includes(d.name)).map((d) => d.name);
   return [...required, ...listed];
 }
@@ -442,7 +455,7 @@ export function zeroRateEvidence(v: Vehicle) {
   const d = v.exportDeclaration;
   return [
     { label: "수출신고 수리", ok: !!d.acceptedAt, detail: `${d.no} · 수리 ${d.acceptedAt || "없음"}` },
-    { label: "신고서 VIN = 인보이스 VIN", ok: !!d.vin && d.vin === v.sale.invoiceVin, detail: `${tail(d.vin)} / ${tail(v.sale.invoiceVin)}` },
+    { label: "신고서 VIN = 인보이스 VIN", ok: !!d.vin && d.vin === v.sale.invoiceVin, detail: `${fullVin(d.vin)} / ${fullVin(v.sale.invoiceVin)}` },
     { label: "신고서 바이어 = 계약 바이어", ok: d.buyer === v.sale.buyer, detail: `${d.buyer} / ${v.sale.buyer}` },
   ];
 }
@@ -480,7 +493,7 @@ function stageIssue(v: Vehicle): Issue[] {
         restricted: "수출신고가 수리되기 전에는 선적할 수 없고 영세율 근거도 없어 매출 집계에서 제외합니다.",
         fix: "수출신고 결과가 들어오면 신고서의 VIN·바이어를 인보이스와 대조합니다. (시연: [모의 수출신고 결과 불러오기])",
         owner: "sales",
-        evidence: [`인보이스 ${v.sale.buyer} · VIN ${tail(v.sale.invoiceVin)} · ${SALE_TYPE_TEXT[v.sale.saleType]}`, "관세법 제241조 (수출신고 수리 후 적재)"],
+        evidence: [`인보이스 ${v.sale.buyer} · VIN ${fullVin(v.sale.invoiceVin)} · ${SALE_TYPE_TEXT[v.sale.saleType]}`, "관세법 제241조 (수출신고 수리 후 적재)"],
       },
     ];
   }

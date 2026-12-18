@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { InvoiceMatch } from "@/components/InvoiceMatch";
+import { InvoiceMatch, MatchedInvoice } from "@/components/InvoiceMatch";
 import { won } from "@/domain/format";
 import { invoiceState } from "@/domain/invoiceMatch";
 import { invoiceDueOf, limitUsage } from "@/domain/limit";
@@ -197,7 +197,7 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
                 setSelected(active.v.id);
                 notify(m);
               }} />
-            </> : active.v.purchase.invoiceNumber && <p className="text-xs text-slate-600">승인번호 {active.v.purchase.invoiceNumber}</p>}
+            </> : active.v.purchase.taxInvoice === "verified" && <MatchedInvoice v={active.v} />}
           </div>
           <div className="flex justify-between border-t border-slate-200 pt-3 text-xs text-slate-600">
             <span>조건부 승인 잔여 한도</span><b>{won(limitUsage(vehicles, approvals, settings).available)}</b>

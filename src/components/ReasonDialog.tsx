@@ -8,6 +8,7 @@ export function ReasonDialog({
   title,
   description,
   suggestions = [],
+  documents,
   confirmLabel,
   danger,
   onConfirm,
@@ -16,12 +17,14 @@ export function ReasonDialog({
   title: string;
   description: string;
   suggestions?: readonly string[];
+  documents?: readonly string[];
   confirmLabel: string;
   danger?: boolean;
-  onConfirm: (reason: string) => void;
+  onConfirm: (reason: string, docName: string) => void;
   onClose: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const [docName, setDocName] = useState("");
   const trimmed = reason.trim();
 
   return (
@@ -30,6 +33,15 @@ export function ReasonDialog({
         <h2 className="text-lg font-semibold">{title}</h2>
         <p className="mt-1 text-sm text-slate-600">{description}</p>
 
+        {documents && (
+          <label className="mt-4 block text-sm">
+            교체할 서류 *
+            <select value={docName} onChange={e => setDocName(e.target.value)} className="mt-1 block w-full rounded border border-slate-300 p-2">
+              <option value="">서류 선택</option>
+              {documents.map(name => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+        )}
         {suggestions.length > 0 && (
           <div className="mt-4">
             <div className="mb-1 text-xs text-slate-500">자주 쓰는 사유</div>
@@ -69,8 +81,8 @@ export function ReasonDialog({
             취소
           </button>
           <button
-            disabled={!trimmed}
-            onClick={() => onConfirm(trimmed)}
+            disabled={!trimmed || (!!documents && !docName)}
+            onClick={() => onConfirm(trimmed, docName)}
             className={`rounded-md px-4 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-40 ${danger ? "bg-red-600" : "bg-slate-900"}`}
           >
             {confirmLabel}

@@ -1,4 +1,4 @@
-import { OWNERSHIP_DOCS } from "./checklist";
+import { activeOwnerReview, OWNERSHIP_DOCS } from "./checklist";
 import { invoiceDueOf } from "./limit";
 import { awaitingInvoiceReview, inputVat, needsManufactureDate, specialPendingReasons, unverifiedDocsOf } from "./rules";
 import type { Approval, Evaluation, Vehicle } from "./types";
@@ -38,6 +38,8 @@ export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | unde
   if (rejection) return { what: "발행 불가 확인", ...rejection };
   const r = v.purchase.ownerReview;
   if (r?.rejectedReason) return { what: "명의 확인", reason: r.rejectedReason, at: r.rejectedAt ?? "" };
+  const doc = v.purchase.documents.find(d => d.status === "returned" && d.returned?.requestedBy !== "sales");
+  if (doc?.returned) return { what: doc.name, ...doc.returned };
   const d = v.sale.domesticRejected;
   if (d && v.sale.saleType === "domesticTaxable" && !v.sale.domesticClaim) return { what: "국내 판매 정정", reason: d.reason, at: d.at };
   return undefined;
@@ -49,7 +51,7 @@ export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | unde
 // - 세금계산서 대기로 나간 차량의 홈택스 매칭
 export function needsAccounting(v: Vehicle, status: DisplayStatus, approval?: Approval): boolean {
   if (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt) return true;
-  if (status === "accountingCheck" || awaitingInvoiceReview(v)) return true;
+  if (status === "accountingCheck" || activeOwnerReview(v) || awaitingInvoiceReview(v)) return true;
   if (v.purchase.taxInvoice === "pending" && v.purchase.receivedInvoice) return true;
   if (needsManufactureDate(v)) return true;
   if (v.purchase.documents.some((d) => d.status === "uploaded" && !OWNERSHIP_DOC_NAMES.has(d.name))) return true;
@@ -67,9 +69,9 @@ export interface AccountingFocus {
 
 export function accountingFocus(v: Vehicle, e: Evaluation): AccountingFocus {
   const p = v.purchase;
-  const r = p.ownerReview;
+  const r = activeOwnerReview(v);
   const taxOf = (code: string) => e.issues.find((i) => i.code === code)?.amount;
-  if (r && !r.rejectedReason && !p.ownerConfirmed) return { date: r.plannedShipDate, label: `선적 예정 ${r.plannedShipDate}` };
+  if (r) return { date: r.plannedShipDate, label: `선적 예정 ${r.plannedShipDate}` };
   if (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt) return { label: "국내 정정 확인", amount: taxOf("DOMESTIC_CLAIM") };
   if (awaitingInvoiceReview(v)) return { label: "발행 불가 확인", amount: inputVat(p.amount) };
   if (unverifiedDocsOf(v).length) return { label: "매입 서류 확인", amount: inputVat(p.amount) };

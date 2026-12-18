@@ -24,7 +24,7 @@ import { daysBetween, dday, won } from "@/domain/format";
 import { checkRequest } from "@/domain/limit";
 import { inputVat } from "@/domain/rules";
 import { LOOKUP_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
-import { useErpStore } from "@/store/erpStore";
+import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
 type Filter =
   | "all"
@@ -110,7 +110,6 @@ function AccountingAction({ row, open }: { row: Row; open: () => void }) {
 // ① 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
 export default function VehicleWorkPage() {
   const role = useErpStore((s) => s.role);
-  const toggleSamples = useErpStore((s) => s.toggleSamples);
   const settings = useErpStore((s) => s.settings);
   const today = useErpStore((s) => s.today);
   const vehicles = useErpStore((s) => s.vehicles);
@@ -253,10 +252,34 @@ export default function VehicleWorkPage() {
   const allInvoices = filter === "invoiceOpen";
   const batchCount = allInvoices ? closeSets.invoiceOpen.size : filter === "accounting" ? conditionalCount : 0;
   const sampleCount = rows.filter((r) => r.v.sample).length;
+
+  // 상단 시연 도구에서 검증 예외 샘플을 넣고 빼면 표 필터와 알림을 맞춘다.
+  useEffect(() => {
+    const onToggle = (e: Event) => {
+      const added = (e as CustomEvent<boolean>).detail;
+      setFilter(added ? "samples" : "all");
+      setOpenId(null);
+      setToast(
+        added
+          ? "검증 예외 샘플 10대(V-201~V-210)를 넣었습니다. 기본 200대의 숫자는 그대로입니다."
+          : "검증 예외 샘플을 뺐습니다.",
+      );
+    };
+    window.addEventListener(SAMPLES_TOGGLED, onToggle);
+    return () => window.removeEventListener(SAMPLES_TOGGLED, onToggle);
+  }, []);
+  const sampleButton = sampleCount > 0 && (
+    <button
+      onClick={() => setFilter(filter === "samples" ? "all" : "samples")}
+      className={`rounded border px-2 py-0.5 text-xs ${filter === "samples" ? "border-sky-600 bg-sky-50 text-sky-800" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}
+    >
+      🧪 검증 예외 샘플 {sampleCount}대만 보기
+    </button>
+  );
   const clearButton = (filter !== "all" || toolsOn) && (
     <button
       onClick={clearAll}
-      className="ml-auto text-xs text-slate-500 underline"
+      className="text-xs text-slate-500 underline"
     >
       필터 해제 ({rows.length}대 전체)
     </button>
@@ -347,7 +370,7 @@ export default function VehicleWorkPage() {
               {c.label} <b>{c.count(counts)}</b>
             </button>
           ))}
-          {clearButton}
+          <span className="ml-auto flex items-center gap-3">{sampleButton}{clearButton}</span>
         </section>
       ) : (
         <>
@@ -356,7 +379,7 @@ export default function VehicleWorkPage() {
             <span className="text-sm text-slate-500">
               전체 {rows.length}대 · 숫자를 누르면 해당 차량만 표에 보입니다
             </span>
-            {clearButton}
+            <span className="ml-auto flex items-center gap-3">{sampleButton}{clearButton}</span>
           </div>
           <section className="-mt-2 grid grid-cols-7 gap-3">
             {CHIPS.map((c) => (
@@ -536,32 +559,6 @@ export default function VehicleWorkPage() {
               ＋ 매입 등록
             </button>
           )}
-          {sampleCount > 0 && (
-            <button
-              onClick={() =>
-                setFilter(filter === "samples" ? "all" : "samples")
-              }
-              className={`rounded-md border px-3 py-1.5 text-sm ${filter === "samples" ? "border-sky-600 bg-sky-50 text-sky-800" : "border-slate-200"}`}
-            >
-              🧪 검증 예외 {sampleCount}대만 보기
-            </button>
-          )}
-          <button
-            onClick={() => {
-              const added = toggleSamples();
-              setFilter(added ? "samples" : "all");
-              setOpenId(null);
-              setToast(
-                added
-                  ? "검증 예외 샘플 10대(V-201~V-210)를 넣었습니다. 기본 200대의 숫자는 그대로입니다."
-                  : "검증 예외 샘플을 뺐습니다.",
-              );
-            }}
-            className="rounded border border-dashed border-slate-300 px-2 py-1 text-slate-600 hover:bg-slate-50"
-            title="기본 200대에 없는 승인 검증 예외(신고 미수리, 신고서 불일치, 서류 없음, VIN 불일치, 말소 미확인, 중복 VIN)를 확인하는 시연용 차량"
-          >
-            {sampleCount > 0 ? "검증 예외 샘플 빼기" : "🧪 검증 예외 샘플 넣기"}
-          </button>
         </div>
       </section>
 
@@ -669,8 +666,9 @@ export default function VehicleWorkPage() {
             승인 가능 {visibleApprovable.length}대 모두 선택
           </button>
           <button
-            disabled={!selected.size}
+            disabled={!selected.size || (!!pick && !pick.ok)}
             onClick={() => setApproving(true)}
+            title={pick && !pick.ok ? `조건부 매입세액이 잔여 한도를 ${won(pick.over)} 넘습니다. ${pick.fit}대까지 고를 수 있습니다.` : undefined}
             className="ml-auto rounded bg-white px-3 py-1 font-medium text-slate-900 disabled:opacity-40"
           >
             선택 차량 승인
@@ -816,7 +814,7 @@ export default function VehicleWorkPage() {
                       )}
                     </td>
                     {!isAcc && (
-                      <td className="px-2 py-2 font-mono text-xs whitespace-nowrap">
+                      <td title={r.v.vin} className="px-2 py-2 font-mono text-xs whitespace-nowrap">
                         …{r.v.vin.slice(-8)}
                       </td>
                     )}

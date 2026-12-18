@@ -28,7 +28,8 @@ export function ShipNote({ r, today, hideLoad }: { r: Row; today: string; hideLo
 // 상세 패널의 선적 상자: 승인 후 실리기 전(적재 기한) → B/L 연결(선적일, 신고 기간)
 export function ShipmentInfo({ r, notify }: { r: Row; notify: (m: string) => void }) {
   const { today, role, setShippedAt } = useErpStore();
-  const [date, setDate] = useState(today);
+  // 빈칸에서 시작한다. 오늘 날짜를 미리 채우면 B/L 원본을 보지 않고 눌러도 공급시기가 정해져 버린다.
+  const [date, setDate] = useState("");
   const p = shipPhase(r.v, !!r.approval, today);
   if (p.kind === "none") return null;
 
@@ -54,8 +55,8 @@ export function ShipmentInfo({ r, notify }: { r: Row; notify: (m: string) => voi
         {role === "sales" && (
           <div className="mt-2 flex items-center gap-2 text-xs">
             <span>B/L 원본의 본선 적재일</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="rounded border border-amber-300 bg-white px-2 py-1" />
-            <button onClick={() => notify(setShippedAt(r.v.id, date).message)} className="rounded bg-amber-700 px-3 py-1 text-white">
+            <input type="date" value={date} min={r.v.exportDeclaration.acceptedAt} max={today} onChange={(e) => setDate(e.target.value)} className="rounded border border-amber-300 bg-white px-2 py-1" />
+            <button onClick={() => notify(setShippedAt(r.v.id, date).message)} disabled={!date} title={date ? undefined : "B/L 원본에서 본선 적재일을 확인해 넣으세요"} className="rounded bg-amber-700 px-3 py-1 text-white disabled:opacity-40">
               선적일 입력
             </button>
           </div>

@@ -151,9 +151,10 @@ export function docMismatches(v: Vehicle, name: string): DocCheck[] {
 // 모의 사본 내려받기용. 실제 서비스에서는 보관한 스캔 원본(PDF)을 내려준다.
 export function docCopyHtml(v: Vehicle, name: string): string {
   const c = docContent(v, name);
+  const revision = v.purchase.documents.find(d => d.name === name)?.revision ?? 1;
   const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const rows = c.fields.map((f) => `<tr><th>${esc(f.label)}</th><td>${esc(f.value)}</td></tr>`).join("");
   return `<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><title>${esc(name)} (모의 사본)</title>
 <style>body{font-family:sans-serif;max-width:640px;margin:40px auto}th{text-align:left;padding:6px 16px 6px 0;color:#555}td{padding:6px 0}</style>
-<h1>${esc(c.heading)}</h1><p>모의 사본 · ${esc(v.id)} · 실제 서류가 아닙니다.</p><table>${rows}</table></html>`;
+<h1>${esc(c.heading)}</h1><p>모의 사본 ${revision}차 · ${esc(v.id)} · 실제 서류가 아닙니다.</p><table>${rows}</table></html>`;
 }
