@@ -1,6 +1,5 @@
-import type { InvoiceLine } from "@/domain/invoiceMatch";
 import { inputVat } from "@/domain/rules";
-import type { Vehicle } from "@/domain/types";
+import type { InvoiceLine, Vehicle } from "@/domain/types";
 import { generate } from "./generate";
 
 // 기본 차량은 최초 매입 자료로 만든 모의 수취 원본과 대조한다.

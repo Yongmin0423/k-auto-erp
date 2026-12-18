@@ -327,6 +327,15 @@ function pendingInvoice(v: Vehicle, settings: ControlSettings): Issue[] {
     "월합계 세금계산서는 공급일이 속한 달의 다음 달 10일까지 발행 · 부가가치세법 제34조 제3항",
     `수취 기한 ${invoiceDueDate(p.purchasedAt)} (공급일 = 매입일 ${p.purchasedAt} 기준)`,
   ];
+  if (p.receivedInvoice) {
+    return [{
+      code: "INVOICE_PENDING", level: v.sale.domesticClaim || v.sale.domesticDraft ? "account" : "review",
+      owner: "accounting", title: "매입 세금계산서 대조 필요",
+      cause: `${who}의 수취 자료가 있습니다. 승인번호 ${p.receivedInvoice.number}`,
+      restricted: "매칭 전까지 공제와 신규 선적 승인을 보류합니다. 기존 승인 한도는 유지합니다.",
+      fix: "일치하면 매칭하고 차이가 있으면 정정본을 확인하세요.", amount: vat, evidence,
+    }];
+  }
   if (v.sale.domesticClaim || v.sale.domesticDraft) {
     return [{
       code: "INVOICE_PENDING", level: "account", owner: "accounting",

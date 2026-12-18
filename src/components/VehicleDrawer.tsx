@@ -5,8 +5,8 @@ import { OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import { LOOKUP_LABEL, OWNER_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
-import { mockInvoice } from "@/data/mockInvoice";
-import { compareInvoice } from "@/domain/invoiceMatch";
+import Link from "next/link";
+import { InvoiceMatch } from "./InvoiceMatch";
 import { needsManufactureDate, specialPendingReasons, zeroRateEvidence } from "@/domain/rules";
 import type { Issue, Vehicle } from "@/domain/types";
 import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
@@ -38,6 +38,7 @@ function INVOICE_STATUS(v: Vehicle, today: string): string {
   if (t === "verified") return "✅ 홈택스 매칭 완료";
   if (t === "pending") {
     const due = invoiceDueOf(v);
+    if (v.purchase.receivedInvoice) return "수취 완료 · 대조 필요";
     return `❌ 발행 대기 · 기한 ${due} (${dday(today, due)})`;
   }
   if (t === "missing") return v.purchase.invoiceReview?.confirmedAt ? "공제 제외 (회계 확인)" : "발행 불가 검토 중";
@@ -78,7 +79,7 @@ export function VehicleDrawer({
             <StatusBadge status={status} />
             <span className="ml-2 text-slate-500">회계</span>
             {(() => {
-              // 부가세 마감 카드와 같은 말을 쓴다: 증빙 미수취(아직 기다리는 중) / 공제 제외(현재 증빙으로는 공제 불가)
+              // 부가세 마감 카드와 같은 말을 쓴다: 증빙 미매칭 / 공제 제외(현재 증빙으로는 공제 불가)
               const waiting = e.issues
                 .filter((i) => i.code === "INVOICE_PENDING")
                 .reduce((a, i) => a + (i.amount ?? 0), 0);
@@ -97,7 +98,7 @@ export function VehicleDrawer({
                 <>
                   {waiting > 0 && (
                     <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800 ring-1 ring-amber-200">
-                      증빙 미수취 {won(waiting)}
+                      증빙 미매칭 {won(waiting)}
                     </span>
                   )}
                   {excluded > 0 && (
@@ -120,6 +121,12 @@ export function VehicleDrawer({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
+        {role === "accounting" && !v.sample && (
+          <Link className="block rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 font-medium text-teal-900"
+            href={`/settlement?vehicle=${v.id}`}>
+            {v.id} 지급·입금 및 증빙 정산 →
+          </Link>
+        )}
         {v.sample && (
           <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-900">
             <div className="font-medium">
@@ -598,7 +605,9 @@ function IssueCard({
       <InvoiceMatch v={v} notify={notify} />
     ) : (
       <span className="text-xs text-slate-600">
-        {v.sale.domesticClaim || v.sale.domesticDraft
+        {v.purchase.receivedInvoice
+          ? "세금계산서를 수취했습니다. 회계에서 매입 자료와 대조 중입니다."
+          : v.sale.domesticClaim || v.sale.domesticDraft
           ? "매입처의 세금계산서를 수취하면 회계가 매칭합니다."
           : row.approval
           ? `조건부 승인했습니다. 세금계산서 수취 기한 ${due} (${dday(today, due)}). 홈택스에 들어오면 회계가 매칭합니다.`
@@ -781,39 +790,5 @@ function IssueCard({
         </ul>
       )}
     </section>
-  );
-}
-
-function InvoiceMatch({ v, notify }: { v: Vehicle; notify: (m: string) => void }) {
-  const { vehicles, matchInvoice } = useErpStore();
-  const [corrected, setCorrected] = useState(false);
-  const line = mockInvoice(v, corrected);
-  const { checks, errors, duplicate } = compareInvoice(v, line, vehicles);
-  const format = (value: number | string) => typeof value === "number" ? won(value) : value;
-  return (
-    <div className="w-full space-y-2 rounded-md bg-white p-3 text-xs">
-      <h4 className="font-semibold">홈택스 월합계 대조 · 차량 배분액 (모의)</h4>
-      <table className="w-full text-right">
-        <thead className="text-slate-500">
-          <tr><th className="text-left">항목</th><th>매입 자료</th><th>수취 자료</th></tr>
-        </thead>
-        <tbody>
-          {checks.map(({ label, expected, actual }) => (
-            <tr key={label} className={expected !== actual ? "bg-red-50 font-medium text-red-700" : ""}>
-              <td className="py-1 text-left">{label}</td><td>{format(expected)}</td><td>{format(actual)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>승인번호 {line.number} · {duplicate ? "중복" : "미사용"}</p>
-      {errors.length > 0 && <p className="font-medium text-red-700">매칭 보류 · {errors.join(" · ")}</p>}
-      <div className="flex gap-2">
-        <button disabled={!!errors.length} onClick={() => notify(matchInvoice(v.id, corrected).message)}
-          className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-40">홈택스 세금계산서 매칭 (모의)</button>
-        {v.id === "V-007" && !corrected && (
-          <button onClick={() => setCorrected(true)} className="rounded border border-slate-300 px-2">정정본 조회 (모의)</button>
-        )}
-      </div>
-    </div>
   );
 }

@@ -16,7 +16,7 @@ const CARD_TONE: Record<CardKey, string> = {
   r2: "text-red-700",
 };
 
-// ② 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
+// ③ 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
 export function VatClosePanel() {
   const vehicles = useErpStore((s) => s.vehicles);
   const approvals = useErpStore((s) => s.approvals);
@@ -117,6 +117,11 @@ export function VatClosePanel() {
         </div>
       )}
 
+      {card === "pending" && purchase.pending.count > 0 && (
+        <Link href="/settlement?view=invoices" className="inline-block text-sm font-medium text-teal-800 underline">
+          미매칭 {purchase.pending.count}대 일괄 대사 →
+        </Link>
+      )}
       {card && (
         <CardDrill
           title={c.cards.find((x) => x.key === card)!.label}
@@ -152,6 +157,11 @@ export function VatClosePanel() {
                 <div className="font-medium">
                   {t.label} <span className={t.ids.length ? "text-amber-700" : "text-emerald-700"}>{t.ids.length}대</span>
                 </div>
+                {t.key === "invoice" && t.ids.length > 0 && (
+                  <Link href="/settlement?view=invoices" className="my-1 inline-block rounded-md bg-teal-800 px-3 py-1.5 text-xs font-medium text-white">
+                    ② 정산 관리에서 {t.ids.length}대 대사하기 →
+                  </Link>
+                )}
                 <div className="text-xs text-slate-500">{t.hint}</div>
                 {t.ids.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-xs text-slate-600">
@@ -183,8 +193,8 @@ export function VatClosePanel() {
                 <Line label="발행 불가 사유 검토 중" n={purchase.reviewPending.count} amount={purchase.reviewPending.amount} tone="amber" />
               )}
               <Line
-                label="증빙 미수취 (세금계산서 발행 대기)"
-                sub={`${purchase.pendingShipped.count ? `조건부 승인 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}기한 내 오면 공제`}
+                label="증빙 미매칭 (수취 대기·대조 미완료)"
+                sub={`${purchase.pendingShipped.count ? `조건부 승인 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}대조·매칭 후 공제 대상에 반영`}
                 n={purchase.pending.count}
                 amount={purchase.pending.amount}
                 tone="amber"

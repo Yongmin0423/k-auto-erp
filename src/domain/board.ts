@@ -50,6 +50,7 @@ export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | unde
 export function needsAccounting(v: Vehicle, status: DisplayStatus, approval?: Approval): boolean {
   if (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt) return true;
   if (status === "accountingCheck" || awaitingInvoiceReview(v)) return true;
+  if (v.purchase.taxInvoice === "pending" && v.purchase.receivedInvoice) return true;
   if (needsManufactureDate(v)) return true;
   if (v.purchase.documents.some((d) => d.status === "uploaded" && !OWNERSHIP_DOC_NAMES.has(d.name))) return true;
   return !!approval && approval.type === "conditional" && v.purchase.taxInvoice === "pending";
@@ -75,6 +76,7 @@ export function accountingFocus(v: Vehicle, e: Evaluation): AccountingFocus {
   if (specialPendingReasons(v).length) return { label: "특례 판정 대기", amount: inputVat(p.amount) };
   if (p.deductionMethod === "general" && p.taxInvoice === "pending") {
     const due = invoiceDueOf(v);
+    if (p.receivedInvoice) return { date: due, label: "수취 자료 대조", amount: inputVat(p.amount) };
     return { date: due, label: `수취 기한 ${due}`, amount: inputVat(p.amount) };
   }
   if (taxOf("R2") !== undefined) return { label: "영업 수정 대기", amount: taxOf("R2") };

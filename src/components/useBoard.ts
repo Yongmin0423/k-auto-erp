@@ -59,7 +59,7 @@ export function useBoard() {
     const rejectedCount = rows.filter((r) => r.rejected).length;
     const limit = limitUsage(vehicles, approvals, settings);
     const deadlines = invoiceDeadlines(vehicles, approvals, today);
-    // ② 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
+    // ③ 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
     const b = closeBuckets(vehicles, approvals, settings);
     const closeSets = { invoiceOpen: new Set(b.pending.ids), zeroUnsure: new Set(b.sales.zeroRateUnsure.ids) };
     const loads = loadDeadlines(vehicles, approvals, today);

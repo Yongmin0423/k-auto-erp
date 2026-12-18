@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { exceptionSamples, resolveSample as resolveSampleIn, SAMPLE_CASES, SAMPLE_IDS } from "@/data/exceptions";
 import { generate, RATE } from "@/data/generate";
+import { balances, type PaymentKind } from "@/domain/settlement";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { mockInvoice } from "@/data/mockInvoice";
 import { mockDeclaration, mockDocumentCheck, mockLookup } from "@/data/mockIntake";
@@ -58,7 +59,9 @@ interface ErpState {
   approve: (ids: string[], conditional?: { reason: string }) => ActionResult;
   uploadDoc: (id: string, docName: string) => void;
   verifyDoc: (id: string, docName: string) => void;
-  matchInvoice: (id: string, corrected: boolean) => ActionResult;
+  recordPayment: (id: string, kind: PaymentKind, amount: number) => ActionResult;
+  receiveInvoices: (ids: string[], corrected?: boolean) => ActionResult;
+  matchInvoices: (ids: string[]) => ActionResult;
   setManufacturedAt: (id: string, date: string) => ActionResult;
   reviewInvoice: (id: string, action: "confirm" | "reject" | "request" | "pending", reason?: string) => ActionResult;
   updateSettings: (patch: Partial<ControlSettings>) => void;
@@ -369,24 +372,70 @@ export const useErpStore = create<ErpState>()(
           return { ok: true, message: `${label} 완료 · 선적과 공제 여부를 다시 판정했습니다.` };
         },
 
-        matchInvoice: (id, corrected) => {
-          const { vehicles, role, approvals, settings } = get();
+        recordPayment: (id, kind, amount) => {
+          const { role, vehicles } = get();
           const v = vehicles.find((x) => x.id === id);
-          if (!v || role !== "accounting") return { ok: false, message: "회계만 매칭할 수 있습니다." };
-          const line = mockInvoice(v, corrected);
-          const { errors } = compareInvoice(v, line, vehicles);
-          if (errors.length) return { ok: false, message: errors.join(" · ") };
-          const before = limitUsage(vehicles, approvals, settings).available;
+          if (role !== "accounting" || !v || v.sample) return { ok: false, message: "회계만 거래 대금을 기록할 수 있습니다." };
+          const b = balances(v);
+          const left = kind === "paid" ? b.payable : b.receivable;
+          if (left === null) return { ok: false, message: "매출을 먼저 확정하세요." };
+          if (!Number.isSafeInteger(amount) || amount <= 0 || amount > left) {
+            return { ok: false, message: `잔액 ${won(left)} 이내의 금액을 원 단위로 입력하세요.` };
+          }
           patchVehicle(id, (x) => {
-            x.purchase.taxInvoice = "verified";
-            x.purchase.invoiceNumber = line.number;
+            x.settlement = { paid: b.paid, received: b.received, [kind]: b[kind] + amount };
             return x;
           });
-          const after = limitUsage(get().vehicles, approvals, settings).available;
-          const detail = `${line.number} · ${line.supplier} ${line.month} · 세액 ${won(line.vat)}`;
-          const change = after > before ? ` · 한도 ${won(after - before)} 복구 → 잔여 ${won(after)}` : "";
-          log("세금계산서 매칭", id, detail + change);
-          return { ok: true, message: "모의 세금계산서 매칭 완료" + change };
+          const action = kind === "paid" ? "매입 지급" : "매출 입금";
+          const detail = `${won(amount)} · 잔액 ${won(left - amount)}`;
+          log(action, id, detail);
+          return { ok: true, message: `${id} ${action} 기록 · ${detail}` };
+        },
+
+        // 수취 자료만 저장한다. 대조 후 매칭을 확정하기 전에는 한도를 돌려주지 않는다.
+        receiveInvoices: (ids, corrected = false) => {
+          const { role, vehicles } = get();
+          if (role !== "accounting") return { ok: false, message: "회계만 수취 자료를 조회할 수 있습니다." };
+          const targets = new Set(ids);
+          let count = 0;
+          const next = vehicles.map((v) => {
+            const p = v.purchase;
+            if (v.sample || !targets.has(v.id) || p.taxInvoice !== "pending") return v;
+            if (corrected ? p.receivedInvoice?.number !== "MOCK-V-007" : !!p.receivedInvoice) return v;
+            count++;
+            return { ...v, purchase: { ...p, receivedInvoice: mockInvoice(v, corrected) } };
+          });
+          if (!count) return { ok: false, message: "새로 받을 자료가 없습니다." };
+          set({ vehicles: next });
+          if (corrected) log("정정본 조회", "V-007", "모의 수취 자료의 세액 정정");
+          return { ok: true, message: `모의 수취 자료 ${count}건을 대조했습니다. 일치 건만 매칭할 수 있습니다.` };
+        },
+
+        // 개별·일괄 모두 저장 직전 동일한 조건을 검사한다. 보류 건은 그대로 둔다.
+        matchInvoices: (ids) => {
+          const { vehicles, role, approvals, settings, today, timeline } = get();
+          if (role !== "accounting") return { ok: false, message: "회계만 매칭할 수 있습니다." };
+          const targets = new Set(ids);
+          const reserved = new Map(approvals.filter(a => a.type === "conditional").map(a => [a.vehicleId, a.amount]));
+          const events: TimelineEvent[] = [];
+          const at = nowStamp(today);
+          const next = vehicles.map((v): Vehicle => {
+            const line = v.purchase.receivedInvoice;
+            if (v.sample || !targets.has(v.id) || !line || compareInvoice(v, line, vehicles).errors.length) return v;
+            const restored = reserved.get(v.id);
+            const detail = `${line.number} · ${line.supplier} ${line.month} · 세액 ${won(line.vat)}` +
+              (restored ? ` · 한도 ${won(restored)} 복구` : "");
+            events.push({ id: timeline.length + events.length + 1, vehicleId: v.id, role: ROLE_LABEL[role],
+              at, action: "세금계산서 매칭", detail });
+            return { ...v, purchase: { ...v.purchase, taxInvoice: "verified", invoiceNumber: line.number, receivedInvoice: undefined } };
+          });
+          if (!events.length) return { ok: false, message: "수취 자료와 매입 내역이 일치하는 미매칭 건이 없습니다." };
+          const before = limitUsage(vehicles, approvals, settings).available;
+          const after = limitUsage(next, approvals, settings).available;
+          set({ vehicles: next, timeline: [...events.reverse(), ...timeline] });
+          return { ok: true, message: `${events.length}건 매칭 완료` +
+            (targets.size > events.length ? ` · ${targets.size - events.length}건 제외` : "") +
+            (after > before ? ` · 한도 ${won(after - before)} 복구 → 잔여 ${won(after)}` : "") };
         },
 
         // 매입 확정: 입력 화면과 같은 검사(필수 칸, VIN 형식·중복, 모의 조회)를 다시 거친 뒤 차량을 만든다.
@@ -544,15 +593,18 @@ export const useErpStore = create<ErpState>()(
     },
     {
       name: "k-auto-erp",
-      version: 8,
+      version: 9,
       migrate: (stored, version) => {
-        if (version !== 7) return fresh() as unknown as ErpState;
+        if (version !== 7 && version !== 8) return fresh() as unknown as ErpState;
         // 과거 신규 등록분의 연식 기반 임시 제작일만 지우고 사용자의 작업은 보존한다.
         const previous = stored as ErpState;
-        const seed = generate().find((v) => v.purchase.invoiceReview);
+        const seeds = new Map(generate().map((v) => [v.id, v]));
         for (const v of previous.vehicles) {
+          const seed = seeds.get(v.id);
+          v.settlement ??= seed?.settlement;
+          if (version !== 7) continue;
           if (v.registeredAt) v.manufacturedAt = "";
-          if (seed && v.id === seed.id && v.purchase.taxInvoice === "missing") v.purchase.invoiceReview = seed.purchase.invoiceReview;
+          if (seed?.purchase.invoiceReview && v.purchase.taxInvoice === "missing") v.purchase.invoiceReview = seed.purchase.invoiceReview;
         }
         return previous;
       },

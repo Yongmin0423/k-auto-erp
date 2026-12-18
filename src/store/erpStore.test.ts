@@ -5,6 +5,7 @@ import { displayStatus, needsAccounting, rejectionOf } from "@/domain/board";
 import { BASE_DOCS } from "@/domain/checklist";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { limitUsage } from "@/domain/limit";
+import { balances } from "@/domain/settlement";
 import { evaluate } from "@/domain/rules";
 import { vatClose } from "@/domain/vatClose";
 import type { PurchaseForm } from "@/domain/intake";
@@ -63,9 +64,12 @@ test("추가 첨부는 대조 완료까지 조건부 승인 및 매칭을 모두
   state().verifyDoc(id, "매매계약서");
   expect(state().approve([id], { reason: "월합계" }).ok).toBe(false);
   state().setRole("accounting");
-  expect(state().matchInvoice(id, false).ok).toBe(false);
+  state().receiveInvoices([id]);
+  expect(state().matchInvoices([id]).ok).toBe(false);
   state().verifyDoc(id, "매매계약서");
-  expect(ship(id)).toBe("conditional");
+  expect(ship(id)).toBe("review");
+  expect(state().matchInvoices([id]).ok).toBe(true);
+  expect(ship(id)).toBe("approvable");
 });
 
 test("개인 매입 직후 공제액은 유지되고, 제작일과 수리일 모두 갖춰져야 공제 후보가 된다", () => {
@@ -94,16 +98,18 @@ test("8대 초과 → 7대 승인 → 불일치 보류 → 일치 건 한도 1�
   const reason = { reason: "월합계 발행 대기" };
   expect(state().approve(ids, reason).ok).toBe(false);
   expect(state().approve(ids.slice(0, 7), reason).ok).toBe(true);
-  expect(state().matchInvoice("V-004", false).ok).toBe(false);
+  expect(state().matchInvoices(["V-004"]).ok).toBe(false);
   state().setRole("accounting");
-  expect(state().matchInvoice("V-007", false).ok).toBe(false);
+  state().receiveInvoices(ids);
+  expect(state().matchInvoices(["V-007"]).ok).toBe(false);
   expect(available()).toBe(1_000_000);
   expect(close().purchase.pending.amount).toBe(60_000_000);
-  expect(state().matchInvoice("V-004", false).ok).toBe(true);
-  expect(state().matchInvoice("V-004", false).ok).toBe(false);
+  expect(state().matchInvoices(["V-004"]).ok).toBe(true);
+  expect(state().matchInvoices(["V-004"]).ok).toBe(false);
   expect(available()).toBe(3_000_000);
   expect(close().purchase.pending.amount).toBe(58_000_000);
-  expect(state().matchInvoice("V-007", true).ok).toBe(true);
+  state().receiveInvoices(["V-007"], true);
+  expect(state().matchInvoices(["V-007"]).ok).toBe(true);
   expect(available()).toBe(5_000_000);
 });
 
@@ -192,4 +198,72 @@ test("기존 국내 정정 반려는 원래의 매출 충돌로 돌아간다", (
   state().setRole("sales");
   expect(state().fixSaleType("V-021").ok).toBe(true);
   expect(ship("V-021")).toBe("approvable");
+});
+
+test("대금은 회계만 잔액 범위 내에서 나누어 기록하며, 매입세액과 조건부 한도는 변하지 않는다", () => {
+  const id = "V-004";
+  expect(state().approve([id], { reason: "월합계" }).ok).toBe(true);
+  expect(state().recordPayment(id, "paid", 1).ok).toBe(false);
+  state().setRole("accounting");
+  const balance = () => balances(vehicle(id));
+  expect(balance()).toMatchObject({ payable: 22_000_000, receivable: 12_000_000 });
+  for (const invalid of [0, -1, 1.1, NaN, 12_000_001]) {
+    expect(state().recordPayment(id, "received", invalid).ok).toBe(false);
+  }
+  expect(state().recordPayment(id, "paid", 22_000_000).ok).toBe(true);
+  expect(state().recordPayment(id, "paid", 1).ok).toBe(false);
+  expect(state().recordPayment(id, "received", 2_000_000).ok).toBe(true);
+  expect(balance()).toMatchObject({ payable: 0, receivable: 10_000_000, complete: false });
+  expect(state().recordPayment(id, "received", 10_000_000).ok).toBe(true);
+  expect(balance().complete).toBe(true);
+  expect(available()).toBe(13_000_000);
+  expect(close().purchase.pending.amount).toBe(60_000_000);
+  expect(state().timeline.filter(t => t.action === "매출 입금")).toHaveLength(2);
+});
+
+test("매출 초안과 회계 확인 전에는 입금 불가, 확인된 국내 판매는 부가세를 포함한다", () => {
+  const id = state().registerPurchase(form, false).id!;
+  state().setRole("accounting");
+  expect(state().recordPayment(id, "received", 1).ok).toBe(false);
+  state().setRole("sales");
+  expect(state().claimDomestic(id, "국내 계약", domesticDraft).ok).toBe(true);
+  state().setRole("accounting");
+  expect(balances(vehicle(id)).receivable).toBeNull();
+  expect(state().recordPayment(id, "received", 1).ok).toBe(false);
+  expect(state().confirmDomestic(id).ok).toBe(true);
+  expect(balances(vehicle(id)).receivable).toBe(26_400_000);
+});
+
+test("조건부 7대 수취 후 일치 6대만 매칭하고 보류 1대는 처리함과 마감에 남는다", () => {
+  const ids = ["V-004", "V-007", "V-025", "V-030", "V-032", "V-036", "V-040"];
+  expect(state().approve(ids, { reason: "월합계" }).ok).toBe(true);
+  expect(state().receiveInvoices(ids).ok).toBe(false);
+  state().setRole("accounting");
+  expect(state().receiveInvoices(ids).ok).toBe(true);
+  expect(available()).toBe(1_000_000);
+  expect(close().purchase.pending.count).toBe(30);
+  expect(state().matchInvoices([...ids, "V-004"]).ok).toBe(true);
+  expect(available()).toBe(13_000_000);
+  expect(close().purchase.pending.amount).toBe(48_000_000);
+  expect(close().purchase.pendingShipped.ids).toEqual(["V-007"]);
+  expect(state().approvals.filter(a => needsAccounting(vehicle(a.vehicleId), "approved", a)).map(a => a.vehicleId)).toEqual(["V-007"]);
+  expect(state().timeline.filter(t => t.action === "세금계산서 매칭")).toHaveLength(6);
+  expect(state().matchInvoices(ids).ok).toBe(false);
+  expect(state().receiveInvoices(["V-007"], true).ok).toBe(true);
+  expect(state().matchInvoices(["V-007"]).ok).toBe(true);
+  expect(available()).toBe(15_000_000);
+  expect(close().purchase.pendingShipped.count).toBe(0);
+});
+
+test("수취 전의 조건부 후보는 기존 판정을 유지하고, 미매칭 승인번호가 중복되면 두 건 모두 보류한다", () => {
+  const ids = ["V-004", "V-025"];
+  expect(ship("V-004")).toBe("conditional");
+  state().setRole("accounting");
+  state().receiveInvoices(ids);
+  expect(ship("V-004")).toBe("review");
+  const line = vehicle("V-004").purchase.receivedInvoice!;
+  useErpStore.setState({ vehicles: state().vehicles.map(v => v.id !== "V-025" ? v :
+    { ...v, purchase: { ...v.purchase, receivedInvoice: { ...mockInvoice(v), number: line.number } } }) });
+  expect(state().matchInvoices(ids).ok).toBe(false);
+  expect(close().purchase.pending.count).toBe(30);
 });

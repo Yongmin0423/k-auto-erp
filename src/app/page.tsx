@@ -242,9 +242,9 @@ export default function VehicleWorkPage() {
                 ],
                 [
                   "invoiceOpen",
-                  "세금계산서 미수취",
+                  "세금계산서 미매칭",
                   closeSets.invoiceOpen.size,
-                  "부가세 마감의 '증빙 미수취'와 같은 차량. 매입처 발행을 기다리는 건 포함",
+                  "부가세 마감의 '증빙 미매칭'과 같은 차량. 매입처 발행을 기다리는 건 포함",
                 ],
                 [
                   "zeroUnsure",
@@ -538,14 +538,11 @@ export default function VehicleWorkPage() {
       )}
       {role === "accounting" && (
         <p className="text-xs text-slate-500">
-          회계는 선적을 승인하지 않고 예외만 처리합니다. <b>내 처리함</b>은
-          회계가 지금 조치할 건, 나머지 두 칩은 부가세 마감 금액을 만든
-          차량입니다(합산하지 않음). 우선 확인일이 빠른 순으로 정렬됩니다. 금액
-          합계는{" "}
-          <Link href="/control" className="underline">
-            ② 신고·통제 › 부가세 마감
+          <b>내 처리함</b>에서 검토 요청과 조건부 승인 건을 확인하세요.{" "}
+          <Link href="/settlement?view=conditional" className="font-medium text-teal-800 underline">
+            조건부 승인 증빙 대사 ({deadlines.overdue.length ? `연체 ${deadlines.overdue.length}건 · ` : ""}{rows.filter((r) => r.approval?.type === "conditional" && r.v.purchase.taxInvoice === "pending").length}대)
           </Link>
-          에서 봅니다.
+          {" · "}<Link href="/control" className="underline">③ 신고·통제 › 부가세 마감</Link>
         </p>
       )}
 
@@ -625,6 +622,7 @@ export default function VehicleWorkPage() {
                     관련 세액
                   </th>
                 )}
+                {isAcc && <th className="px-2 py-2 text-left font-normal">정산</th>}
                 <th className="px-2 py-2 text-left font-normal">사유</th>
               </tr>
             </thead>
@@ -730,6 +728,12 @@ export default function VehicleWorkPage() {
                         {r.focus.amount ? won(r.focus.amount) : "—"}
                       </td>
                     )}
+                    {isAcc && <td className="px-2 py-2 text-xs whitespace-nowrap">
+                      {!r.v.sample && <Link href={`/settlement?vehicle=${r.v.id}`} onClick={(e) => e.stopPropagation()}
+                        className="font-medium text-teal-800 underline underline-offset-2">
+                        {r.v.purchase.taxInvoice === "pending" ? (r.v.purchase.receivedInvoice ? "대조 확인" : "수취 조회") : "대금 확인"} →
+                      </Link>}
+                    </td>}
                     <td
                       className="px-2 py-2 text-xs whitespace-nowrap text-slate-600"
                       title={

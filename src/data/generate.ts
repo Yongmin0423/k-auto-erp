@@ -106,6 +106,11 @@ export function generate(): Vehicle[] {
 
     const v: Vehicle = {
       id,
+      // 시연용 기초 잔액. V-004는 매입 미지급, 매출 절반 입금 상태다.
+      settlement: {
+        paid: kind === "conditional" || i % 13 === 0 ? 0 : price,
+        received: domestic ? 0 : kind === "conditional" ? amountKrw / 2 : i % 5 === 0 ? 0 : amountKrw,
+      },
       vin: vin(),
       model: pick(MODELS),
       year: kind === "r5" ? 2026 : year,

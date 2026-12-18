@@ -17,7 +17,17 @@ export interface DomesticDraft {
   amountKrw: number;
 }
 
+export interface InvoiceLine {
+  number: string;
+  supplier: string;
+  month: string;
+  supply: number;
+  vat: number;
+}
+
 export interface Vehicle {
+  // 실제로 확인한 대금 누계(원). 증빙과 선적 여부는 별도로 판정한다.
+  settlement?: { paid: number; received: number };
   id: string;
   vin: string; // 압류·도난 조회에 쓴 VIN (등록원부 기준)
   model: string;
@@ -47,6 +57,7 @@ export interface Vehicle {
       confirmedAt?: string;
       rejection?: { reason: string; at: string };
     };
+    receivedInvoice?: InvoiceLine; // 수취 후 매칭 전까지 대조할 자료
     invoiceNumber?: string; // 모의 대사로 연결한 세금계산서 승인번호
     documents: DocItem[];
   };
