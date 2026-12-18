@@ -5,6 +5,7 @@ import { can } from "@/domain/permissions";
 import { useBoard } from "@/components/useBoard";
 import { openAlarms } from "@/components/AlarmCenter";
 import { VatClosePanel } from "@/components/VatClosePanel";
+import { UnbalanceMatrix } from "@/components/UnbalanceMatrix";
 import { COUNTERPARTY_LABEL, INVOICE_COUNTERPARTIES } from "@/domain/checklist";
 import { won } from "@/domain/format";
 import { useErpStore } from "@/store/erpStore";
@@ -15,9 +16,9 @@ const FIELD_LABEL: Record<string, string> = {
   reviewResponseHours: "회계 검토 응답 기한(시간)",
 };
 
-// ③ 신고·통제 화면: 회사 단위. 부가세 마감(신고 기간 단위 점검)과 회사 규칙(통제 설정)
+// ③ 신고·통제 화면: 회사 단위. 부가세 마감(신고 기간 단위 점검), 매입·매출 대조(매트릭스), 회사 규칙(통제 설정)
 export default function ControlPage() {
-  const [tab, setTab] = useState<"close" | "settings">("close");
+  const [tab, setTab] = useState<"close" | "matrix" | "settings">("close");
   const { role, settings, settingsLog, updateSettings } = useErpStore();
   const { counts } = useBoard();
   // 한도·허용 매입처 같은 통제 기준은 회계만 바꾼다. 영업에게는 같은 화면을 읽기 전용으로 보여준다.
@@ -36,6 +37,7 @@ export default function ControlPage() {
         {(
           [
             ["close", "부가세 마감"],
+            ["matrix", "매입·매출 대조"],
             ["settings", "통제 설정"],
           ] as const
         ).map(([k, label]) => (
@@ -50,6 +52,7 @@ export default function ControlPage() {
       </div>
 
       {tab === "close" && <VatClosePanel />}
+      {tab === "matrix" && <UnbalanceMatrix />}
 
       {tab === "settings" && (
         <>
