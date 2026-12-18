@@ -243,6 +243,14 @@ export default function VehicleWorkPage() {
   const allInvoices = filter === "invoiceOpen";
   const batchCount = allInvoices ? closeSets.invoiceOpen.size : filter === "accounting" ? conditionalCount : 0;
   const sampleCount = rows.filter((r) => r.v.sample).length;
+  const clearButton = (filter !== "all" || toolsOn) && (
+    <button
+      onClick={clearAll}
+      className="ml-auto text-xs text-slate-500 underline"
+    >
+      필터 해제 ({rows.length}대 전체)
+    </button>
+  );
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -320,6 +328,7 @@ export default function VehicleWorkPage() {
               {c.label} <b>{c.count(counts)}</b>
             </button>
           ))}
+          {clearButton}
         </section>
       ) : (
         <>
@@ -328,6 +337,7 @@ export default function VehicleWorkPage() {
             <span className="text-sm text-slate-500">
               전체 {rows.length}대 · 숫자를 누르면 해당 차량만 표에 보입니다
             </span>
+            {clearButton}
           </div>
           <section className="-mt-2 grid grid-cols-7 gap-3">
             {CHIPS.map((c) => (
@@ -359,11 +369,13 @@ export default function VehicleWorkPage() {
 
       <section className="flex flex-wrap items-center gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
         <div className="min-w-[380px] flex-1">
-          <div className="flex justify-between text-xs text-slate-600">
-            <span>미수취 매입세액 한도 (회계가 설정)</span>
-            <span>
-              사용 {won(limit.used)} / {won(limit.total)} ·{" "}
-              <b className="text-slate-900">잔여 {won(limit.available)}</b>
+          <div className="flex justify-between gap-2 text-xs text-slate-600">
+            <span title="회계가 신고·통제 › 통제 설정에서 정합니다">
+              미수취 매입세액 한도
+            </span>
+            <span className="whitespace-nowrap">
+              <b className="text-slate-900">잔여 {won(limit.available)}</b> /{" "}
+              {won(limit.total)}
             </span>
           </div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -381,7 +393,8 @@ export default function VehicleWorkPage() {
             </div>
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            이전 선적분 {won(limit.prior)} · 이번 조건부 {won(limit.reserved)}
+            사용 {won(limit.used)} = 이전 선적분 {won(limit.prior)} + 이번
+            조건부 {won(limit.reserved)}
           </div>
           {deadlines.overdue.length > 0 && (
             <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800">
@@ -433,14 +446,6 @@ export default function VehicleWorkPage() {
             className={`rounded-md border px-3 py-1.5 ${filter === "accounting" ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-200"}`}
           >
             회계 확인 필요 {accountingCount}
-          </button>
-        )}
-        {(filter !== "all" || toolsOn) && (
-          <button
-            onClick={clearAll}
-            className="text-xs text-slate-500 underline"
-          >
-            필터 해제 ({rows.length}대 전체)
           </button>
         )}
         <div className="ml-auto flex items-center gap-2 text-xs">
@@ -495,7 +500,7 @@ export default function VehicleWorkPage() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="🔍 차량 ID · VIN · 차종 · 매입처 · 바이어"
+          placeholder="🔍 차량 ID · VIN · 차종 · 거래처"
           title="차량 ID, VIN(끝자리만 넣어도 됨), 차종, 매입처, 바이어로 찾습니다"
           className="w-52 rounded border border-slate-300 px-2 py-1.5 text-sm"
         />
@@ -622,7 +627,7 @@ export default function VehicleWorkPage() {
                 {isAcc && <th className="px-3 py-2 text-left font-normal whitespace-nowrap">처리할 업무</th>}
                 <th className="px-2 py-2 text-left font-normal whitespace-nowrap">{isAcc ? "선적 상태" : "상태"}</th>
                 <th className="px-2 py-2 text-left font-normal">차량</th>
-                <th className="px-2 py-2 text-left font-normal">VIN</th>
+                {!isAcc && <th className="px-2 py-2 text-left font-normal">VIN</th>}
                 <th className="px-2 py-2 text-left font-normal">매입처</th>
                 <th className="px-2 py-2 text-right font-normal">
                   <button
@@ -637,7 +642,7 @@ export default function VehicleWorkPage() {
                       : " ↕"}
                   </button>
                 </th>
-                <th className="px-2 py-2 text-left font-normal">조회</th>
+                {!isAcc && <th className="px-2 py-2 text-left font-normal">조회</th>}
                 <th className="px-2 py-2 text-left font-normal">매출</th>
                 {isAcc ? (
                   <th className="px-2 py-2 text-left font-normal">
@@ -669,7 +674,7 @@ export default function VehicleWorkPage() {
                   </th>
                 )}
                 {isAcc && (
-                  <th className="px-2 py-2 text-right font-normal">
+                  <th className="px-2 py-2 text-right font-normal whitespace-nowrap">
                     관련 세액
                   </th>
                 )}
@@ -709,29 +714,41 @@ export default function VehicleWorkPage() {
                     <td className="px-2 py-2">
                       <StatusBadge status={r.status} />
                     </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
+                    <td
+                      className="px-2 py-2 whitespace-nowrap"
+                      title={isAcc ? `VIN ${r.v.vin}` : undefined}
+                    >
                       <span className="text-slate-400">{r.v.id}</span>{" "}
                       {r.v.model}
+                      {isAcc && r.v.lookup.result !== "clear" && (
+                        <span className="ml-1 rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
+                          {LOOKUP_LABEL[r.v.lookup.result]}
+                        </span>
+                      )}
                       {r.v.registeredAt && (
                         <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800">
                           신규
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2 font-mono text-xs whitespace-nowrap">
-                      …{r.v.vin.slice(-8)}
-                    </td>
+                    {!isAcc && (
+                      <td className="px-2 py-2 font-mono text-xs whitespace-nowrap">
+                        …{r.v.vin.slice(-8)}
+                      </td>
+                    )}
                     <td className="px-2 py-2 whitespace-nowrap">
                       {r.v.purchase.counterpartyName}
                     </td>
                     <td className="px-2 py-2 text-right whitespace-nowrap">
                       {won(r.v.purchase.amount)}
                     </td>
-                    <td
-                      className={`px-2 py-2 whitespace-nowrap ${r.v.lookup.result === "clear" ? "text-slate-500" : "font-medium text-red-700"}`}
-                    >
-                      {LOOKUP_LABEL[r.v.lookup.result]}
-                    </td>
+                    {!isAcc && (
+                      <td
+                        className={`px-2 py-2 whitespace-nowrap ${r.v.lookup.result === "clear" ? "text-slate-500" : "font-medium text-red-700"}`}
+                      >
+                        {LOOKUP_LABEL[r.v.lookup.result]}
+                      </td>
+                    )}
                     <td
                       className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" && !r.v.sale.domesticClaim ? "text-red-700" : "text-slate-600"}`}
                     >

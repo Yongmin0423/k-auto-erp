@@ -181,7 +181,7 @@ export function VatClosePanel() {
 
       <section className="grid grid-cols-2 gap-4 text-sm">
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <h3 className="font-medium">매입세액 · 부가세가 새지 않나요?</h3>
+          <h3 className="font-medium">매입세액 현황</h3>
           <table className="mt-3 w-full">
             <tbody className="divide-y divide-slate-100">
               <Line label="일반 공제 대상 (세금계산서 매칭)" n={purchase.deductible.count} amount={purchase.deductible.amount} />
@@ -214,7 +214,7 @@ export function VatClosePanel() {
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <h3 className="font-medium">매출 · 매입과 매출의 짝이 맞나요? <span className="text-xs font-normal text-slate-500">(공급시기 = B/L 선적일)</span></h3>
+          <h3 className="font-medium">매출 현황 <span className="text-xs font-normal text-slate-500">(공급시기 = B/L 선적일)</span></h3>
           <table className="mt-3 w-full">
             <tbody className="divide-y divide-slate-100">
               <Line label="선적 완료 · 이번 기간 영세율 실적" sub={`B/L 선적일이 ${PERIOD.label.split(" ")[0]} ${PERIOD.label.split(" ")[1]} 안 · 이번 신고 대상`} n={sales.shipped.count} amount={sales.shipped.amount} tone="strong" />
@@ -242,7 +242,7 @@ export function VatClosePanel() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-5 text-sm">
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="font-medium">예외 처리 내역 · 감사 때 설명할 수 있나요?</h3>
+          <h3 className="font-medium">예외 처리 내역</h3>
           <button onClick={download} className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100">
             감사용 내역 내려받기 (CSV)
           </button>

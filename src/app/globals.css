@@ -7,3 +7,11 @@
 body {
   font-family: var(--font-sans);
 }
+
+/* Tailwind 4는 버튼 커서를 기본 화살표로 되돌린다. 누를 수 있는 버튼은 손가락 커서로 표시한다. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}

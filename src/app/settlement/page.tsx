@@ -33,6 +33,7 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
   const [query, setQuery] = useState(vehicle ?? "");
   const [selected, setSelected] = useState(vehicle);
   const [message, notify] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const editable = role === "accounting";
   const approved = new Set(approvals.filter(a => a.type === "conditional").map(a => a.vehicleId));
   const rows = vehicles.filter(v => !v.sample).map(v => {
@@ -70,14 +71,20 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
     setFilter(key);
     setQuery("");
     setSelected(null);
+    setConfirming(false);
     notify("");
   };
+  const readyVat = ready.reduce((sum, r) => sum + r.vat, 0);
   const matchReady = () => {
-    const total = ready.reduce((sum, r) => sum + r.vat, 0);
-    if (window.confirm(`현재 목록에서 일치한 ${ready.length}건(매입세액 ${money(total)})을 매칭할까요?\n보류 건은 그대로 남습니다.`)) {
-      notify(matchInvoices(ready.map(r => r.v.id)).message);
-    }
+    setConfirming(false);
+    notify(matchInvoices(ready.map(r => r.v.id)).message);
   };
+  const emptyText = filter === "conditional" ? "조건부 승인 차량의 세금계산서를 모두 매칭했습니다."
+    : filter === "issues" ? "대조 보류 건이 없습니다."
+    : filter === "payable" ? "지급할 매입 대금이 없습니다."
+    : filter === "receivable" ? "받을 매출 대금이 없습니다."
+    : filter === "invoices" ? "미매칭 세금계산서가 없습니다."
+    : "해당 차량이 없습니다.";
 
   const payment = active && (
     <PaymentPanel key={filter + active.v.id} v={active.v} preferReceipt={filter === "receivable"}
@@ -118,18 +125,27 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
             ))}
             <input type="search" value={query} aria-label="차량 검색" placeholder="차량 ID · 차종 · 거래처"
               className="ml-auto w-48 rounded-md border border-slate-300 px-3 py-2 text-xs"
-              onChange={e => { setQuery(e.target.value); setSelected(null); notify(""); }} />
+              onChange={e => { setQuery(e.target.value); setSelected(null); setConfirming(false); notify(""); }} />
           </div>
-          <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 px-3 py-2 text-xs">
+          <div className="flex min-h-[3.25rem] flex-wrap items-center gap-2 border-y border-slate-200 px-3 py-2 text-xs">
             <span className="mr-auto font-medium">{query ? "검색 결과" : card?.label ?? tab?.label} · {visible.length}대</span>
-            {editable && visible.length > 1 && <>
-              <button className={button} disabled={!waiting.length}
-                onClick={() => notify(receiveInvoices(waiting.map(r => r.v.id)).message)}>
-                수취 자료 {waiting.length}건 불러오기 (모의)
-              </button>
-              <button className={primary} disabled={!ready.length} onClick={matchReady}>일치 {ready.length}건 일괄 매칭</button>
+            {editable && !paymentFilter && visible.length > 1 && !confirming && <>
+              {waiting.length > 0 && (
+                <button className={button}
+                  onClick={() => notify(receiveInvoices(waiting.map(r => r.v.id)).message)}>
+                  수취 자료 {waiting.length}건 불러오기 (모의)
+                </button>
+              )}
+              <button className={primary} disabled={!ready.length} onClick={() => setConfirming(true)}>일치 {ready.length}건 일괄 매칭</button>
             </>}
           </div>
+          {confirming && (
+            <div role="alertdialog" aria-label="일괄 매칭 확인" className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              <span className="mr-auto">일치 <b>{ready.length}건</b> (매입세액 {won(readyVat)})을 매칭할까요? 보류 건은 그대로 남습니다.</span>
+              <button className={button + " bg-white"} onClick={() => setConfirming(false)}>취소</button>
+              <button className={primary} disabled={!ready.length} onClick={matchReady}>매칭 확정</button>
+            </div>
+          )}
           <div key={filter + query} className="max-h-[55vh] overflow-auto">
             <table className="w-full whitespace-nowrap text-right text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-600">
@@ -149,7 +165,15 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
                 ))}
               </tbody>
             </table>
-            {visible.length === 0 && <div className="p-10 text-center text-slate-500">해당 차량이 없습니다. <button className="text-teal-800 underline" onClick={() => changeFilter("all")}>전체 보기</button></div>}
+            {visible.length === 0 && (
+              <div className="space-y-2 p-10 text-center text-slate-500">
+                <p>{query ? "검색 결과가 없습니다." : emptyText}</p>
+                <p className="flex justify-center gap-4">
+                  <button className="text-teal-800 underline" onClick={() => changeFilter("all")}>전체 보기</button>
+                  {editable && <Link href="/" className="text-teal-800 underline">내 처리함으로</Link>}
+                </p>
+              </div>
+            )}
           </div>
         </section>
         {active && <aside className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
@@ -232,9 +256,10 @@ function PaymentPanel({ v, preferReceipt, onRecorded }: {
             <button type="button" className="ml-auto text-teal-800 underline" onClick={() => setInput(String(left))}>잔액 전액</button>
           </div>
           <div className="flex gap-2">
-            <input aria-label="기록 금액(원)" inputMode="numeric" value={input} placeholder="금액 입력 (원)"
+            <input aria-label="기록 금액(원)" inputMode="numeric" placeholder="금액 입력 (원)"
+              value={/^\d+$/.test(input) ? Number(input).toLocaleString("ko-KR") : input}
               className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 text-right"
-              onChange={e => setInput(e.target.value.replaceAll(",", ""))} />
+              onChange={e => setInput(e.target.value.replaceAll(",", "").trim())} />
             <button className={primary} disabled={!valid}>{paying ? "지급" : "입금"} 기록</button>
           </div>
           {input && <p className={valid ? "text-slate-600" : "text-red-700"}>{valid ? `기록 후 잔액 ${money(left - amount)}` : `${money(left)} 이내의 양의 정수를 입력하세요.`}</p>}

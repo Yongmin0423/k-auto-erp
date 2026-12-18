@@ -665,7 +665,10 @@ function IssueCard({
             );
             return (
               <div key={d}>
-                {has ? "✅" : "❌"} {d}
+                {has?.status === "verified" ? "✅" : has ? "📎" : "❌"} {d}
+                {has && has.status !== "verified" && (
+                  <span className="text-slate-500"> (대조 전)</span>
+                )}
               </div>
             );
           })}
