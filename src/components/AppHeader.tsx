@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { AlarmBell } from "@/components/AlarmCenter";
 import { ROLE_LABEL, type Role } from "@/domain/permissions";
 import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
@@ -43,6 +44,7 @@ export function AppHeader() {
         </nav>
 
         <div className="ml-auto flex flex-wrap items-center gap-3 text-sm">
+          <AlarmBell />
           <div className="flex items-center gap-1 rounded-md border border-slate-200 p-0.5">
             <span className="px-2 text-xs text-slate-500">역할</span>
             {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (

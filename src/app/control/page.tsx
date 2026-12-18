@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { can } from "@/domain/permissions";
 import { useBoard } from "@/components/useBoard";
+import { openAlarms } from "@/components/AlarmCenter";
 import { VatClosePanel } from "@/components/VatClosePanel";
 import { COUNTERPARTY_LABEL, INVOICE_COUNTERPARTIES } from "@/domain/checklist";
 import { won } from "@/domain/format";
@@ -99,7 +100,7 @@ export default function ControlPage() {
                   onChange={(e) => updateSettings({ reviewResponseHours: Number(e.target.value) })}
                   className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 disabled:bg-slate-50"
                 />
-                <span className="mt-1 block text-xs text-slate-500">기한이 지나도 자동 승인·대표 대리 승인은 없습니다. 알림만 갑니다.</span>
+                <span className="mt-1 block text-xs text-slate-500">기한이 지나도 자동 승인·대표 대리 승인은 없습니다. 알림만 갑니다.{" "}<button type="button" onClick={openAlarms} className="underline">알람 센터에서 보기 →</button></span>
               </label>
             </div>
 

@@ -587,6 +587,20 @@ test("재조회는 결과를 돌려주고, 조회 실패는 이상 없음으로 
   }
 });
 
+test("알람 확인은 역할·단계별로 한 번만 기록되고 차량 이력에 남는다", () => {
+  state().setRole("accounting");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  expect(state().alarmAcks).toEqual([{ key: "stolen:V-001@critical", role: "accounting", at: expect.stringMatching(/^2026-12-17 /) }]);
+  state().setRole("sales");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  expect(state().alarmAcks.map((a) => a.role)).toEqual(["accounting", "sales"]);
+  // 이력은 최신순
+  expect(state().timeline.filter((t) => t.action === "알람 확인" && t.vehicleId === "V-001").map((t) => t.role)).toEqual(["영업", "회계"]);
+  state().reset();
+  expect(state().alarmAcks).toEqual([]);
+});
+
 // ── 권한 표 (domain/permissions.ts) ─────────────────────────────
 // 처리 함수마다 "권한 없는 역할로 직접 불렀을 때"를 한 번씩 호출해 본다.
 // 화면 버튼을 거치지 않아도 스토어가 막는지, 막았을 때 상태가 전혀 바뀌지 않는지를 확인한다.
