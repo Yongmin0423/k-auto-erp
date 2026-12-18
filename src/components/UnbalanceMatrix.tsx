@@ -145,6 +145,13 @@ function Cell({ cell, active, onPick }: { cell: MatrixCell; active: boolean; onP
           ))}
         </ul>
       )}
+      {cell.stolen.count > 0 && (
+        // 증빙과 매출 유형은 짝이 맞아 칸 색은 그대로 두되, 부가세 마감에서 공제 보류한 도난 차량을 숨기지 않는다
+        <p className="mt-1 flex flex-wrap justify-between gap-x-2 text-xs text-slate-600">
+          <span>그중 도난 {cell.stolen.count}대 · 선적 불가, 매입세액 공제 보류</span>
+          <span className="shrink-0 tabular-nums">{won(cell.stolen.amount)}</span>
+        </p>
+      )}
     </button>
   );
 }
@@ -154,7 +161,11 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
   const col = SALE_COLUMNS.find((c) => c.key === cell.col)!;
   // 어긋난 차량, 공제 보류·제외 차량, 정상 차량 순
   const items = [...cell.items].sort(
-    (a, b) => Number(!!b.sale.length) - Number(!!a.sale.length) || Number(!!b.purchase.length) - Number(!!a.purchase.length) || a.v.id.localeCompare(b.v.id),
+    (a, b) =>
+      Number(!!b.sale.length) - Number(!!a.sale.length) ||
+      Number(!!b.purchase.length) - Number(!!a.purchase.length) ||
+      Number(!!b.stolenHold) - Number(!!a.stolenHold) ||
+      a.v.id.localeCompare(b.v.id),
   );
   return (
     <div className="rounded-lg border border-slate-200 bg-white">
@@ -173,7 +184,7 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
             </tr>
           </thead>
           <tbody>
-            {items.map(({ v, sale, purchase, domesticConfirmed }) => (
+            {items.map(({ v, sale, purchase, domesticConfirmed, stolenHold }) => (
               <tr
                 key={v.id}
                 onClick={() => onOpen(v.id)}
@@ -195,7 +206,8 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
                   {sale.map((i) => <Issue key={i.code} side="매출" title={i.title} amount={i.amount} owner={OWNER_LABEL[i.owner]} tone="red" />)}
                   {domesticConfirmed && <div className="text-slate-600">매출 · 국내 매출 확정 (회계 확인)</div>}
                   {purchase.map((i) => <Issue key={i.code} side="매입" title={i.title} amount={i.amount} owner={OWNER_LABEL[i.owner]} tone="amber" />)}
-                  {!sale.length && !domesticConfirmed && !purchase.length && <span className="text-slate-400">짝이 맞음</span>}
+                  {stolenHold > 0 && <div className="text-slate-700">매입 · 도난 차량 · 공제 보류 {won(stolenHold)} · 매입 취소 예정</div>}
+                  {!sale.length && !domesticConfirmed && !purchase.length && !stolenHold && <span className="text-slate-400">짝이 맞음</span>}
                 </td>
               </tr>
             ))}

@@ -17,6 +17,8 @@ describe("매입·매출 언밸런스 매트릭스", () => {
 
     expect(at(cells, "invoice", "zeroRateExport")).toMatchObject({ tone: "ok", purchaseAmount: 0, saleAmount: 0 });
     expect(at(cells, "invoice", "zeroRateExport").items).toHaveLength(152);
+    // 도난 2대는 증빙·매출 유형이 짝이 맞아 초록 칸에 남지만, 부가세 마감과 같은 240만 원을 공제 보류로 밝힌다
+    expect(at(cells, "invoice", "zeroRateExport").stolen).toEqual({ count: 2, amount: 2_400_000 });
     expect(at(cells, "invoice", "domesticTaxable")).toMatchObject({ tone: "conflict", saleAmount: 19_760_000 });
     expect(at(cells, "pending", "zeroRateExport")).toMatchObject({ tone: "watch", purchaseAmount: 60_000_000 });
     expect(at(cells, "special", "zeroRateExport").lines).toEqual([{ title: "중고차 특례 공제 제외", side: "purchase", count: 3, amount: 3_000_000 }]);
