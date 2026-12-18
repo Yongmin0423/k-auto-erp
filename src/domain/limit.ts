@@ -5,7 +5,7 @@ import type { Approval, ControlSettings, Vehicle } from "./types";
 // 기획안 5장: 미수취 매입세액 한도 = 세금계산서 없이 나간 차량의 매입세액 합계.
 // 회사가 실제로 잃을 수 있는 돈(세금계산서가 끝내 안 오면 공제 못 받는 금액)으로 위험을 잰다.
 // 차량의 세금계산서가 홈택스에서 매칭되면 그 금액만큼 한도가 돌아온다. 통제 설정이 바뀌어도 이미 나간 차량의 차감은 유지된다.
-export function isInvoiceOpen(v: Vehicle): boolean {
+function isInvoiceOpen(v: Vehicle): boolean {
   return v.purchase.taxInvoice !== "verified";
 }
 
@@ -27,7 +27,7 @@ export function invoiceDueOf(v: Vehicle): string {
 }
 
 // 조건부로 나갔는데 아직 세금계산서가 매칭되지 않은 차량과 남은 일수 (음수면 연체)
-export function openConditional(vs: Vehicle[], approvals: Approval[], today: string) {
+function openConditional(vs: Vehicle[], approvals: Approval[], today: string) {
   const byId = new Map(vs.map((v) => [v.id, v]));
   return approvals
     .filter((a) => a.type === "conditional")

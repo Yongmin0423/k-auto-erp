@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { can, isAccountingView } from "@/domain/permissions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApproveDialog } from "@/components/ApproveDialog";
 import { BlListDialog } from "@/components/BlListDialog";
@@ -12,12 +13,12 @@ import { ShipNote } from "@/components/ShipmentInfo";
 import { BUYERS } from "@/data/generate";
 import {
   DATE_BASIS_LABEL,
-  dateOf,
-  inRange,
-  matchesQuery,
+  filterAndSort,
   nextDeadline,
   presetRange,
   type DateBasis,
+  type TableFilter,
+  type TableSort,
 } from "@/domain/tableTools";
 import { planApproval } from "@/domain/approval";
 import { daysBetween, dday, won } from "@/domain/format";
@@ -26,14 +27,7 @@ import { inputVat } from "@/domain/rules";
 import { LOOKUP_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
-type Filter =
-  | "all"
-  | "accounting"
-  | "invoiceOpen"
-  | "zeroUnsure"
-  | "samples"
-  | "rejected"
-  | DisplayStatus;
+type Filter = TableFilter;
 
 const CHIPS: {
   key: Filter;
@@ -125,10 +119,8 @@ export default function VehicleWorkPage() {
     loads,
     closeSets,
   } = useBoard();
-  const isAcc = role === "accounting";
-  const [filter, setFilter] = useState<Filter>(
-    role === "accounting" ? "accounting" : "all",
-  );
+  const isAcc = isAccountingView(role);
+  const [filter, setFilter] = useState<Filter>(isAcc ? "accounting" : "all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
@@ -142,10 +134,7 @@ export default function VehicleWorkPage() {
   const [basis, setBasis] = useState<DateBasis>("purchasedAt");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [sort, setSort] = useState<{
-    key: "amount" | "deadline";
-    dir: 1 | -1;
-  } | null>(null);
+  const [sort, setSort] = useState<TableSort>(null);
   const toolsOn = !!(query || buyer || from || to);
   const clearAll = () => {
     setFilter("all");
@@ -177,65 +166,16 @@ export default function VehicleWorkPage() {
 
   const visible = useMemo(
     () =>
-      rows
-        .filter(
-          (r) =>
-            matchesQuery(r.v, query) &&
-            (!buyer || r.v.sale.buyer === buyer) &&
-            inRange(dateOf(r.v, r.approval, basis), from, to),
-        )
-        .filter((r) => {
-          if (filter === "all") return true;
-          if (filter === "accounting") return r.needsAccounting;
-          if (filter === "samples") return !!r.v.sample;
-          if (filter === "rejected") return !!r.rejected;
-          if (filter === "invoiceOpen")
-            return closeSets.invoiceOpen.has(r.v.id);
-          if (filter === "zeroUnsure") return closeSets.zeroUnsure.has(r.v.id);
-          return r.status === filter;
-        })
-        .sort((a, b) => {
-          if (sort) {
-            const val = (r: Row): string | number =>
-              sort.key === "amount"
-                ? r.v.purchase.amount
-                : ((isAcc ? r.focus.date : deadlineOf.get(r.v.id)?.date) ??
-                  "9999");
-            const x = val(a);
-            const y = val(b);
-            return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
-          }
-          if (!isAcc) {
-            if (!!a.rejected !== !!b.rejected)
-              return Number(!!b.rejected) - Number(!!a.rejected);
-            return (b.v.registeredAt ? b.v.id : "").localeCompare(
-              a.v.registeredAt ? a.v.id : "",
-            );
-          }
-          // 회계: 날짜가 빠른 것 → 날짜 없는 것, 같으면 관련 세액 큰 순
-          const da = a.focus.date ?? "9999";
-          const db = b.focus.date ?? "9999";
-          return da !== db
-            ? da.localeCompare(db)
-            : (b.focus.amount ?? 0) - (a.focus.amount ?? 0);
-        }),
-    [
-      rows,
-      filter,
-      closeSets,
-      isAcc,
-      query,
-      buyer,
-      basis,
-      from,
-      to,
-      sort,
-      deadlineOf,
-    ],
+      filterAndSort(
+        rows,
+        { filter, query, buyer, basis, from, to, sort, accountingView: isAcc },
+        { closeSets, deadlineOf: (id) => deadlineOf.get(id)?.date },
+      ),
+    [rows, filter, closeSets, isAcc, query, buyer, basis, from, to, sort, deadlineOf],
   );
 
   const selectable = (r: Row) =>
-    role === "sales" &&
+    can(role, "approve") &&
     (r.status === "approvable" || r.status === "conditional");
   const selectedRows = rows.filter((r) => selected.has(r.v.id));
   const visibleSelectable = visible.filter(selectable);
@@ -297,7 +237,7 @@ export default function VehicleWorkPage() {
   const priorPct = (limit.prior / limit.total) * 100;
   // 선택한 조건부 후보가 한도를 얼마나 쓰는지 승인 전에 보여준다. 승인 창·실제 승인과 같은 판정(planApproval)을 쓴다.
   const pick = useMemo(() => {
-    if (role !== "sales" || !selected.size) return null;
+    if (!can(role, "approve") || !selected.size) return null;
     const { conditional } = planApproval([...selected], vehicles, approvals, settings, { today, lookingUp });
     if (!conditional.length) return null;
     const check = checkRequest(conditional.map((v) => inputVat(v.purchase.amount)), limit.available);
@@ -539,7 +479,7 @@ export default function VehicleWorkPage() {
           </button>
         )}
         <div className="ml-auto flex items-center gap-2 text-xs">
-          {role === "sales" && counts.approved > 0 && (
+          {can(role, "loadBlList") && counts.approved > 0 && (
             <button
               onClick={() => {
                 setToast("");
@@ -551,7 +491,7 @@ export default function VehicleWorkPage() {
               🚢 B/L 선적 목록 올리기
             </button>
           )}
-          {role === "sales" && (
+          {can(role, "registerPurchase") && (
             <button
               onClick={() => setBuying(true)}
               className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white"
@@ -642,7 +582,7 @@ export default function VehicleWorkPage() {
         )}
       </section>
 
-      {role === "sales" && (
+      {can(role, "approve") && (
         <section className="flex items-center gap-3 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">
           <span>선택 {selected.size}대</span>
           <span className="text-slate-400">

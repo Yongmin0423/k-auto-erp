@@ -119,7 +119,7 @@ describe("회계 반려", () => {
 
     v.purchase.ownerReview!.rejectedReason = "인감증명서 발급일이 3개월 지남";
     expect(st()).toBe("salesFix");
-    expect(rejectionOf(v, st())).toMatchObject({ what: "명의 확인", reason: "인감증명서 발급일이 3개월 지남" });
+    expect(rejectionOf(v, st())).toMatchObject({ kind: "owner", what: "명의 확인", reason: "인감증명서 발급일이 3개월 지남" });
 
     v.purchase.ownerReview = { requestedAt: "2026-12-17 15:00", plannedShipDate: "2026-12-20" };
     expect(st()).toBe("accountingCheck");
@@ -132,7 +132,7 @@ describe("회계 반려", () => {
     v.sale.domesticRejected = { at: "2026-12-17 11:00", reason: "수출 계약서가 있음" };
     const st = displayStatus(v, evaluate(v, settings, [v]));
     expect(st).toBe("salesFix");
-    expect(rejectionOf(v, st)?.what).toBe("국내 판매 정정");
+    expect(rejectionOf(v, st)).toMatchObject({ kind: "domestic", what: "국내 판매 정정" });
   });
 });
 
@@ -663,4 +663,62 @@ describe("표에서 찾고 거르기: 검색·기간·다음 기한", async () =
     expect(t.nextDeadline(c, appr, settings)).toEqual({ date: "2027-01-11", label: "세금계산서" });
     expect(t.nextDeadline(vs[2], undefined, settings)).toBeUndefined();
   });
+
+  describe("filterAndSort: 상태 칩·찾기 도구·정렬", () => {
+    // 상태·처리함·반려·우선 확인일만 바꿔 끼운 작은 행 목록으로 확인한다.
+    const vs = generate();
+    const row = (id: string, extra: Partial<import("./tableTools").TableRow> = {}) => ({
+      v: vs.find((x) => x.id === id)!, status: "approvable" as const, needsAccounting: false, focus: {}, ...extra,
+    });
+    const rows = [
+      row("V-002", { v: { ...vs.find((x) => x.id === "V-002")!, registeredAt: "2026-12-17 09:00" } }),
+      row("V-003", { status: "conditional", needsAccounting: true, focus: { date: "2026-12-20", amount: 100 } }),
+      row("V-004", { status: "conditional", rejected: {}, focus: { date: "2026-12-20", amount: 300 } }),
+      row("V-005", { needsAccounting: true, focus: { date: "2026-12-18" } }),
+      row("V-006", { v: { ...vs.find((x) => x.id === "V-006")!, registeredAt: "2026-12-17 10:00" } }),
+    ];
+    const view: import("./tableTools").TableView = { filter: "all", query: "", buyer: "", basis: "purchasedAt", from: "", to: "", sort: null, accountingView: false };
+    const ctx = {
+      closeSets: { invoiceOpen: new Set(["V-003"]), zeroUnsure: new Set<string>() },
+      deadlineOf: (id: string) => ({ "V-002": "2026-12-25", "V-005": "2026-12-19" } as Record<string, string>)[id],
+    };
+    const ids = (v: Partial<import("./tableTools").TableView>) => t.filterAndSort(rows, { ...view, ...v }, ctx).map((r) => r.v.id);
+
+    test("상태 칩: 처리함·반려·부가세 마감 집합·선적 상태로 거른다", () => {
+      expect(ids({ filter: "accounting" }).sort()).toEqual(["V-003", "V-005"]);
+      expect(ids({ filter: "rejected" })).toEqual(["V-004"]);
+      expect(ids({ filter: "invoiceOpen" })).toEqual(["V-003"]);
+      expect(ids({ filter: "conditional" }).sort()).toEqual(["V-003", "V-004"]);
+      expect(ids({ filter: "samples" })).toEqual([]);
+    });
+
+    test("찾기 도구는 상태 칩과 함께 걸린다", () => {
+      expect(ids({ filter: "conditional", query: "V-004" })).toEqual(["V-004"]);
+      expect(ids({ filter: "accounting", query: "V-004" })).toEqual([]);
+      const buyer = vs.find((x) => x.id === "V-003")!.sale.buyer;
+      expect(ids({ buyer }).every((id) => vs.find((x) => x.id === id)!.sale.buyer === buyer)).toBe(true);
+      expect(ids({ basis: "approvedAt", from: "2026-12-01" })).toEqual([]); // 승인 전 차량은 승인일 기간에서 빠진다
+    });
+
+    test("기본 순서: 영업은 반려 → 신규 등록(최근 순) → 원래 순서, 회계는 확인일 빠른 순 → 같으면 세액 큰 순", () => {
+      expect(ids({})).toEqual(["V-004", "V-006", "V-002", "V-003", "V-005"]);
+      expect(ids({ accountingView: true })).toEqual(["V-005", "V-004", "V-003", "V-002", "V-006"]);
+    });
+
+    test("열 정렬: 매입가, 기한(영업은 다음 기한, 회계는 우선 확인일). 날짜 없는 차량은 뒤로", () => {
+      const amount = [...rows].sort((a, b) => a.v.purchase.amount - b.v.purchase.amount).map((r) => r.v.id);
+      expect(ids({ sort: { key: "amount", dir: 1 } })).toEqual(amount);
+      expect(ids({ sort: { key: "amount", dir: -1 } })).toEqual([...amount].reverse());
+      expect(ids({ sort: { key: "deadline", dir: 1 } }).slice(0, 2)).toEqual(["V-005", "V-002"]);
+      expect(ids({ sort: { key: "deadline", dir: 1 }, accountingView: true }).slice(0, 3)).toEqual(["V-005", "V-003", "V-004"]);
+    });
+  });
+});
+
+test("마감 집계는 이미 판정한 결과를 넘겨받아도 직접 판정할 때와 같다", async () => {
+  const { closeBuckets } = await import("./vatClose");
+  const vs = generate();
+  const approvals = [{ vehicleId: "V-004", type: "conditional" as const, at: "2026-12-17 10:00", role: "영업", amount: 2_000_000 }];
+  const evaluations = new Map(vs.map((v) => [v.id, evaluate(v, settings, vs)]));
+  expect(closeBuckets(vs, approvals, settings, evaluations)).toEqual(closeBuckets(vs, approvals, settings));
 });

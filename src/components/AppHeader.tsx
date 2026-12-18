@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ROLE_LABEL, SAMPLES_TOGGLED, useErpStore, type Role } from "@/store/erpStore";
+import { ROLE_LABEL, type Role } from "@/domain/permissions";
+import { SAMPLES_TOGGLED, useErpStore } from "@/store/erpStore";
 
 const NAV = [
   { href: "/", label: "① 차량 작업", hint: "차량 단위 · 모든 역할" },

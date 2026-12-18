@@ -117,8 +117,38 @@ export type ShipStatus = "blocked" | "pending" | "review" | "conditional" | "app
 export type IssueLevel = "block" | "pending" | "review" | "conditional" | "account";
 export type Owner = "sales" | "accounting" | "none";
 
+// 판정 규칙(rules.ts)이 만드는 이슈 코드 전체. 화면은 이 코드로 분기하므로 문자열이 아니라 이 타입으로 받는다.
+// 규칙에서 이름을 바꾸거나 지우면, 옛 이름으로 비교하는 화면 코드가 타입 오류로 드러난다.
+export type IssueCode =
+  // 차단
+  | "STOLEN" // 도난 확인 차량
+  | "RIGHTS" // 압류·저당 미해소
+  | "LEASE_NO_CONSENT" // 리스·렌트 승낙서 없음
+  | "DUP_VIN" // 중복 VIN
+  | "NOT_DEREG" // 수출말소 미확인
+  | "NOT_ACCEPTED" // 수출신고 미수리
+  | "DECL_MISMATCH" // 수출신고서와 인보이스 불일치
+  | "LOOKUP_TIMEOUT" // 조회 실패
+  | "R1" // 차량 불일치 (서류 VIN ≠ ERP VIN)
+  // 매출 유형
+  | "DOMESTIC_SALE" // 국내 매출 확정
+  | "DOMESTIC_CLAIM" // 국내 판매로 정정 (회계 확인 중)
+  | "R2" // 매출 유형 충돌
+  | "INVOICE_DRAFT" // 국내 판매 작성 중
+  // 명의·서류
+  | "OWNER_MISMATCH" // 명의 불일치
+  | "DOC_UNVERIFIED" // 매입 서류 확인 대기
+  | "DOC_MANDATORY" // 매입 서류 누락
+  | "DOC_RETURNED" // 서류 교체 필요
+  // 매입세액
+  | "INVOICE_PENDING" // 매입 세금계산서 대조 필요
+  | "INVOICE_REVIEW" // 세금계산서 발행 불가 확인
+  | "R3" // 공제 제외 (세금계산서 없음)
+  | "R5" // 중고차 특례 공제 제외
+  | "DECL_WAIT"; // 수출신고 대기
+
 export interface Issue {
-  code: string;
+  code: IssueCode;
   level: IssueLevel;
   title: string;
   cause: string; // 원인

@@ -1,4 +1,5 @@
-import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isBaseDoc, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isAttached, isBaseDoc, isVerified, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { can, isAccountingView } from "@/domain/permissions";
 import { dday } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import type { DocItem, Vehicle } from "@/domain/types";
@@ -34,8 +35,8 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
   const basic = baseDocuments(v);
   const extra = p.documents.filter(d => !isBaseDoc(v, d.name));
   const docs = [...basic, ...extra];
-  const attached = docs.filter(d => d.status !== "missing").length;
-  const checked = docs.filter(d => d.status === "verified").length;
+  const attached = docs.filter(isAttached).length;
+  const checked = docs.filter(isVerified).length;
 
   function group(title: string, reason: string, items: DocItem[]) {
     return (
@@ -51,13 +52,13 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
                 <span className={`ml-auto text-xs ${d.status === "verified" ? "text-teal-800" : "text-amber-800"}`}>
                   {d.revision && d.revision > 1 ? `${d.revision}차 · ` : ""}{status[d.status]}
                 </span>
-                {!locked && role === "sales" && d.status === "verified" &&
+                {!locked && can(role, "requestDocReplacement") && d.status === "verified" &&
                   <button className={action} onClick={() => openDoc(d.name, true)} title={`${d.name} 교체 요청`}>교체 요청</button>}
-                {!locked && role === "sales" && d.status === "missing" &&
+                {!locked && can(role, "uploadDoc") && d.status === "missing" &&
                   <button className={action} onClick={() => notify(uploadDoc(v.id, d.name).message)}>올리기</button>}
-                {!locked && role === "sales" && (d.status === "uploaded" || d.status === "returned") &&
+                {!locked && can(role, "uploadDoc") && (d.status === "uploaded" || d.status === "returned") &&
                   <button className={action} onClick={() => openDoc(d.name)} title={`${d.name} 미리보기에서 교체`}>교체</button>}
-                {!locked && role === "accounting" && canVerifyDoc(v, d) &&
+                {!locked && can(role, "verifyDoc") && canVerifyDoc(v, d) &&
                   <button className={action} onClick={() => openDoc(d.name)}>열어서 확인</button>}
               </div>
               {d.returned && (
@@ -84,7 +85,7 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
       {extra.length > 0 && group(`추가 서류 · ${OWNERSHIP_REASON_LABEL[p.ownershipReason ?? "proxy"]}`,
         `매도인(${p.counterpartyName})과 등록상 소유자(${p.registeredOwner})가 달라 매도 권한을 확인합니다.`, extra)}
       <p className="rounded bg-slate-50 p-2 text-xs text-slate-600">
-        {locked ? "승인·선적된 차량의 서류는 조회만 가능합니다." : role === "sales"
+        {locked ? "승인·선적된 차량의 서류는 조회만 가능합니다." : !isAccountingView(role)
           ? "확인 전 서류는 바로 교체할 수 있습니다. 확인 완료된 서류는 교체 요청에 사유를 남기고 새 사본을 올려 주세요."
           : "기본 서류의 이름을 눌러 교체를 요청할 수 있습니다. 명의 서류는 명의 검토에서 반려합니다."}
       </p>

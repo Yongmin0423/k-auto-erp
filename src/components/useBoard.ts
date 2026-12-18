@@ -15,7 +15,7 @@ import {
   type Rejection,
 } from "@/domain/board";
 import { closeBuckets } from "@/domain/vatClose";
-import type { Approval, Evaluation, Vehicle } from "@/domain/types";
+import type { Approval, Evaluation, IssueCode, Vehicle } from "@/domain/types";
 import { useErpStore } from "@/store/erpStore";
 
 export type { DisplayStatus };
@@ -33,7 +33,7 @@ export interface Row {
 }
 
 // 처리함 버튼과 상세 패널이 같은 검토 사유를 먼저 보여주도록 한다.
-const reviewLabels: Record<string, string> = {
+const reviewLabels: Partial<Record<IssueCode, string>> = {
   OWNER_MISMATCH: "명의 검토",
   DOMESTIC_CLAIM: "국내 판매 검토",
   INVOICE_REVIEW: "발행 불가 검토",
@@ -79,7 +79,7 @@ export function useBoard() {
     const limit = limitUsage(vehicles, approvals, settings);
     const deadlines = invoiceDeadlines(vehicles, approvals, today);
     // ③ 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
-    const b = closeBuckets(vehicles, approvals, settings);
+    const b = closeBuckets(vehicles, approvals, settings, new Map(rows.map((r) => [r.v.id, r.e])));
     const closeSets = {
       invoiceOpen: new Set(b.pending.ids),
       conditionalCount: b.pendingShipped.count,

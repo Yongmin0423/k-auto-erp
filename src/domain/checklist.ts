@@ -53,6 +53,34 @@ export function baseDocuments(v: Vehicle): DocItem[] {
     p.documents.find(d => d.name === name) ?? { name, status: "missing" });
 }
 
+// ── 서류 하나의 상태 판정 ──────────────────────────────────────────
+// 화면·판정 규칙·스토어가 모두 이 세 함수만 쓴다. 질문마다 답이 다르므로 섞어 쓰지 않는다.
+// - isAttached: 파일이 올라와 있는가. 교체 요청(returned)을 받은 사본도 파일은 있으므로 포함한다.
+// - isValid:    지금 근거로 쓸 수 있는가. 첨부됐고 교체 요청을 받지 않은 것.
+// - isVerified: 회계가 원본과 대조해 확인했는가.
+export const isAttached = (doc?: DocItem) => !!doc && doc.status !== "missing";
+export const isValid = (doc?: DocItem) => isAttached(doc) && doc!.status !== "returned";
+export const isVerified = (doc?: DocItem) => doc?.status === "verified";
+
+// 명의 불일치 사유별 필수 서류 이름. 사유가 비어 있으면 대리 매도로 본다.
+export function ownershipDocs(v: Vehicle): string[] {
+  return OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"];
+}
+
+// 명의 체크리스트의 현재 상태. 서류마다 위 세 판정 중 하나로 나눈 목록을 한 번에 돌려준다.
+export function ownershipChecklist(v: Vehicle) {
+  const required = ownershipDocs(v);
+  const items = required.map(name => ({ name, doc: v.purchase.documents.find(d => d.name === name) }));
+  const names = (pick: (doc?: DocItem) => boolean) => items.filter(i => pick(i.doc)).map(i => i.name);
+  return {
+    required,
+    items,
+    notAttached: names(doc => !isAttached(doc)), // 올려야 할 서류
+    invalid: names(doc => !isValid(doc)), // 근거로 쓸 수 없는 서류 (미첨부 + 교체 요청)
+    unverified: names(doc => !isVerified(doc)), // 회계 대조가 남은 서류
+  };
+}
+
 // 영업이 명의 서류를 교체 중이면 교체본이 모두 올라올 때까지 회계 검토를 보류한다.
 export function ownerReplacementPending(v: Vehicle) {
   return v.purchase.documents.some(d => d.status === "returned" && d.returned?.requestedBy === "sales" && !isBaseDoc(v, d.name));
@@ -71,10 +99,11 @@ export function canVerifyDoc(v: Vehicle, doc: DocItem) {
 
 export function ownerRequestBlock(v: Vehicle): string | undefined {
   const p = v.purchase;
+  // 교체 요청 서류는 여기서, 회계가 반려한 서류는 아래 rejectedReason 분기에서 각각 안내한다.
+  // 그래서 이 줄 뒤의 누락 검사는 "파일이 아예 없는 서류"만 본다.
   if (ownerReplacementPending(v)) return "교체를 요청한 명의 서류의 새 사본을 올려 주세요.";
-  const required = OWNERSHIP_DOCS[p.ownershipReason ?? "proxy"];
-  const missing = required.filter(name => !p.documents.some(d => d.name === name && d.status !== "missing"));
-  if (missing.length) return `먼저 올려 주세요 · ${missing.join(", ")}`;
+  const { notAttached } = ownershipChecklist(v);
+  if (notAttached.length) return `먼저 올려 주세요 · ${notAttached.join(", ")}`;
   const review = p.ownerReview;
   if (review?.rejectedReason) {
     const doc = p.documents.find(d => d.name === review.rejectedDoc);
