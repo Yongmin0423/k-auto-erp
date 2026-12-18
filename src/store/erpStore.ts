@@ -18,9 +18,6 @@ import { awaitingInvoiceReview, evaluate, inputVat, needsManufactureDate, zeroRa
 import { can, deniedMessage, ROLE_LABEL, type Action, type Role } from "@/domain/permissions";
 import type { Approval, ControlSettings, CounterpartyType, SettingsChange, TimelineEvent, Vehicle } from "@/domain/types";
 
-// 역할과 권한 표는 domain/permissions.ts에 있다. 기존 import 경로를 유지하려고 여기서 다시 내보낸다.
-export { ROLE_LABEL, type Role } from "@/domain/permissions";
-
 // 시연 기준일. 날짜 이동 버튼으로 기한 알림을 재현한다.
 export const DEMO_START_DATE = "2026-12-17";
 
@@ -48,7 +45,7 @@ interface ErpState {
   setToday: (date: string) => void;
   reset: () => void;
 
-  relookup: (id: string) => Promise<void>;
+  relookup: (id: string) => Promise<ActionResult>;
   fixSaleType: (id: string) => ActionResult;
   claimDomestic: (id: string, reason: string, draft?: InvoiceDraft) => ActionResult;
   confirmDomestic: (id: string) => ActionResult;
@@ -154,15 +151,19 @@ export const useErpStore = create<ErpState>()(
 
         // 조회 결과는 Mock: 0.8초 뒤 '이상 없음'으로 돌아온다.
         relookup: async (id) => {
-          if (guard("relookup")) return;
+          const denied = guard("relookup");
+          if (denied) return denied;
           set((s) => ({ lookingUp: [...s.lookingUp, id] }));
           await new Promise((r) => setTimeout(r, 800));
           const before = get().vehicles.find((v) => v.id === id);
-          if (!before || !get().lookingUp.includes(id)) return;
+          // 기다리는 사이 시연 데이터를 초기화하면 조회 대상이 사라진다.
+          if (!before || !get().lookingUp.includes(id)) return { ok: false, message: "재조회가 취소되었습니다." };
           const result = before.lookup.result === "timeout" ? "clear" : before.lookup.result;
           patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today) } }));
           set((s) => ({ lookingUp: s.lookingUp.filter((x) => x !== id) }));
-          log("재조회", id, `결과: ${result === "clear" ? "이상 없음" : "변동 없음 (차단 유지)"}`);
+          const summary = result === "clear" ? "이상 없음" : "변동 없음 (차단 유지)";
+          log("재조회", id, `결과: ${summary}`);
+          return { ok: true, message: `${id} 재조회 결과: ${summary}` };
         },
 
         // 영세율로 바꾸려면 수출신고가 뒷받침해야 한다. 근거가 없으면 영업이 0%로 바꿀 수 없다.

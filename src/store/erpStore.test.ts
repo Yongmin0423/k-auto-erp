@@ -560,6 +560,33 @@ test("명의 확인 후에도 영업이 교체를 시작하면 마지막 교체�
   expect(state().confirmOwner(id).ok).toBe(true);
 });
 
+test("재조회는 결과를 돌려주고, 조회 실패는 이상 없음으로 풀리며 차단 사유는 그대로 남는다", async () => {
+  vi.useFakeTimers();
+  try {
+    const timeout = state().vehicles.find(v => v.lookup.result === "timeout")!.id;
+    const stolen = state().vehicles.find(v => v.lookup.result === "stolen")!.id;
+    const run = async (id: string) => {
+      const pending = state().relookup(id);
+      expect(state().lookingUp).toContain(id);
+      await vi.advanceTimersByTimeAsync(800);
+      return pending;
+    };
+    expect(await run(timeout)).toEqual({ ok: true, message: `${timeout} 재조회 결과: 이상 없음` });
+    expect(vehicle(timeout).lookup.result).toBe("clear");
+    expect(await run(stolen)).toEqual({ ok: true, message: `${stolen} 재조회 결과: 변동 없음 (차단 유지)` });
+    expect(ship(stolen)).toBe("blocked");
+    expect(state().lookingUp).toEqual([]);
+
+    // 기다리는 사이 초기화하면 조회는 취소로 끝난다
+    const pending = state().relookup(timeout);
+    state().reset();
+    await vi.advanceTimersByTimeAsync(800);
+    expect(await pending).toEqual({ ok: false, message: "재조회가 취소되었습니다." });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // ── 권한 표 (domain/permissions.ts) ─────────────────────────────
 // 처리 함수마다 "권한 없는 역할로 직접 불렀을 때"를 한 번씩 호출해 본다.
 // 화면 버튼을 거치지 않아도 스토어가 막는지, 막았을 때 상태가 전혀 바뀌지 않는지를 확인한다.
@@ -600,8 +627,7 @@ test("권한 표에 없는 역할이 처리 함수를 직접 불러도 스토어
       state().setRole(role);
       const before = state();
       const result = await CALLS[action](state());
-      // relookup은 결과를 돌려주지 않는 비동기 함수라 상태만 비교한다.
-      if (action !== "relookup") expect(result, `${role} → ${action}`).toEqual({ ok: false, message: deniedMessage(action) });
+      expect(result, `${role} → ${action}`).toEqual({ ok: false, message: deniedMessage(action) });
       const after = state();
       expect(after.vehicles, `${role} → ${action}`).toBe(before.vehicles);
       expect(after.approvals).toBe(before.approvals);

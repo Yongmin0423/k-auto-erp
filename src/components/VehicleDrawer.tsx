@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { can } from "@/domain/permissions";
+import { can, ROLE_LABEL, type Role } from "@/domain/permissions";
 import { activeOwnerReview, isAttached, ownerRequestBlock, ownershipChecklist, ownershipDocs, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
@@ -11,7 +11,7 @@ import Link from "next/link";
 import { InvoiceMatch } from "./InvoiceMatch";
 import { needsManufactureDate, specialPendingReasons, zeroRateEvidence } from "@/domain/rules";
 import type { Issue } from "@/domain/types";
-import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
+import { useErpStore } from "@/store/erpStore";
 import { InvoiceSection } from "./InvoiceSection";
 import { ShipmentInfo } from "./ShipmentInfo";
 import { PurchaseDocuments } from "./PurchaseDocuments";
@@ -209,10 +209,11 @@ export function VehicleDrawer({
           />
         ))}
 
-        {can(role, "recordPayment") && !v.sample && (
+        {/* 정산 화면은 두 역할 모두 볼 수 있다. 대금 기록·매칭 같은 처리는 그 화면에서 회계에게만 열린다. */}
+        {!v.sample && (
           <Link className="block text-sm font-medium text-teal-800 underline underline-offset-2"
             href={`/settlement?vehicle=${v.id}${v.purchase.taxInvoice === "pending" ? "&view=invoices" : ""}`}>
-            {v.id} 지급·입금 및 증빙 정산 →
+            {can(role, "recordPayment") ? `${v.id} 지급·입금 및 증빙 정산 →` : `${v.id} 지급·입금 및 증빙 현황 보기 →`}
           </Link>
         )}
 
@@ -451,7 +452,7 @@ function IssueCard({
     actions = can(role, "relookup") ? (
       <button
         disabled={busy}
-        onClick={() => relookup(v.id)}
+        onClick={async () => notify((await relookup(v.id)).message)}
         className="rounded bg-slate-900 px-3 py-1 text-white disabled:opacity-50"
       >
         {busy ? "조회 중…" : "재조회"}
