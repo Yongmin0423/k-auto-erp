@@ -15,7 +15,7 @@ import {
   type Rejection,
 } from "@/domain/board";
 import { closeBuckets } from "@/domain/vatClose";
-import type { Approval, Evaluation, Vehicle } from "@/domain/types";
+import type { Approval, Evaluation, IssueCode, Vehicle } from "@/domain/types";
 import { useErpStore } from "@/store/erpStore";
 
 export type { DisplayStatus };
@@ -33,7 +33,7 @@ export interface Row {
 }
 
 // 처리함 버튼과 상세 패널이 같은 검토 사유를 먼저 보여주도록 한다.
-const reviewLabels: Record<string, string> = {
+const reviewLabels: Partial<Record<IssueCode, string>> = {
   OWNER_MISMATCH: "명의 검토",
   DOMESTIC_CLAIM: "국내 판매 검토",
   INVOICE_REVIEW: "발행 불가 검토",

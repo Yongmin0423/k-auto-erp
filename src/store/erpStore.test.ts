@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
 import { EXAMPLE_VINS } from "@/data/mockIntake";
 import { mockInvoice } from "@/data/mockInvoice";
-import { displayStatus, needsAccounting, rejectionOf } from "@/domain/board";
+import { displayStatus, needsAccounting, REJECTED_ISSUE, rejectionOf } from "@/domain/board";
 import { BASE_DOCS, OWNERSHIP_DOCS, ownerRequestBlock, ownershipChecklist } from "@/domain/checklist";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { can, deniedMessage, PERMISSIONS, type Action, type Role } from "@/domain/permissions";
@@ -381,6 +381,35 @@ test("명의 서류 상태별로 검토 요청 안내와 판정 근거 표시가
     unverified: ["위임장", "소유자 인감증명서", "대리인 신분증"],
   });
   expect(ownershipChecklist(vehicle("V-102"))).toMatchObject({ notAttached: ["법인 인감증명서"], invalid: ["법인 인감증명서"] });
+});
+
+// 반려 종류는 kind로 구분하고, 화면 문구(what)와는 무관하다.
+// 각 반려가 사유를 붙일 이슈 카드(REJECTED_ISSUE)가 실제로 그 차량의 이슈 목록에 있는지도 확인한다.
+test("회계 반려 4종은 각각의 kind를 갖고, 사유를 붙일 이슈 카드가 실제로 있다", () => {
+  const rejected = (id: string) => {
+    const v = vehicle(id);
+    const e = evaluate(v, state().settings, state().vehicles);
+    const r = rejectionOf(v, displayStatus(v, e));
+    const card = r && REJECTED_ISSUE[r.kind];
+    return { kind: r?.kind, reason: r?.reason, cardShown: card ? e.issues.some(i => i.code === card) : undefined };
+  };
+
+  // 세금계산서 발행 불가 반려
+  const invoiceId = state().registerPurchase({ ...form, taxInvoice: "missing", missingReason: "매입처 회신" }, false).id!;
+  declare(invoiceId);
+  // 명의 반려, 기존 국내 정정 반려는 영업 요청이 먼저 있어야 한다
+  expect(state().claimDomestic("V-021", "국내 계약으로 변경").ok).toBe(true);
+  state().setRole("accounting");
+  expect(state().reviewInvoice(invoiceId, "reject", "회신 근거 필요").ok).toBe(true);
+  expect(state().rejectOwner("V-156", "서명 누락", "위임장").ok).toBe(true);
+  expect(state().returnDoc("V-005", "낙찰 확인서", "사본 판독 불가").ok).toBe(true);
+  expect(state().rejectDomestic("V-021", "신고 내역 확인").ok).toBe(true);
+
+  expect(rejected(invoiceId)).toEqual({ kind: "invoiceReview", reason: "회신 근거 필요", cardShown: true });
+  expect(rejected("V-156")).toEqual({ kind: "owner", reason: "서명 누락", cardShown: true });
+  // 서류 반려는 카드가 아니라 서류 목록에서 사유를 보여준다
+  expect(rejected("V-005")).toEqual({ kind: "document", reason: "사본 판독 불가", cardShown: undefined });
+  expect(rejected("V-021")).toEqual({ kind: "domestic", reason: "신고 내역 확인", cardShown: true });
 });
 
 test("V-005 회계의 교체 요청은 기존 권한과 승인 후 잠금을 유지한다", () => {

@@ -119,7 +119,7 @@ describe("회계 반려", () => {
 
     v.purchase.ownerReview!.rejectedReason = "인감증명서 발급일이 3개월 지남";
     expect(st()).toBe("salesFix");
-    expect(rejectionOf(v, st())).toMatchObject({ what: "명의 확인", reason: "인감증명서 발급일이 3개월 지남" });
+    expect(rejectionOf(v, st())).toMatchObject({ kind: "owner", what: "명의 확인", reason: "인감증명서 발급일이 3개월 지남" });
 
     v.purchase.ownerReview = { requestedAt: "2026-12-17 15:00", plannedShipDate: "2026-12-20" };
     expect(st()).toBe("accountingCheck");
@@ -132,7 +132,7 @@ describe("회계 반려", () => {
     v.sale.domesticRejected = { at: "2026-12-17 11:00", reason: "수출 계약서가 있음" };
     const st = displayStatus(v, evaluate(v, settings, [v]));
     expect(st).toBe("salesFix");
-    expect(rejectionOf(v, st)?.what).toBe("국내 판매 정정");
+    expect(rejectionOf(v, st)).toMatchObject({ kind: "domestic", what: "국내 판매 정정" });
   });
 });
 

@@ -5,6 +5,7 @@ import { can } from "@/domain/permissions";
 import { activeOwnerReview, isAttached, ownerRequestBlock, ownershipChecklist, ownershipDocs, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
+import { REJECTED_ISSUE } from "@/domain/board";
 import { LOOKUP_LABEL, OWNER_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
 import Link from "next/link";
 import { InvoiceMatch } from "./InvoiceMatch";
@@ -434,10 +435,7 @@ function IssueCard({
   const v = row.v;
   const busy = lookingUp.includes(v.id);
   // 이 카드가 회계 반려로 영업에게 돌아온 건인지
-  const rejectedHere =
-    (issue.code === "INVOICE_REVIEW" && row.rejected?.what === "발행 불가 확인") ||
-    (issue.code === "OWNER_MISMATCH" && row.rejected?.what === "명의 확인") ||
-    (issue.code === "R2" && row.rejected?.what === "국내 판매 정정");
+  const rejectedHere = !!row.rejected && REJECTED_ISSUE[row.rejected.kind] === issue.code;
   const notMine = (who: string) => (
     <span className="text-xs text-slate-500">
       → {who}이(가) 처리합니다. 상단에서 역할을 바꿔 보세요.
@@ -663,12 +661,6 @@ function IssueCard({
             </span>
           )}
       </div>
-    );
-  } else if (issue.code === "DOC_SUPPLEMENT") {
-    actions = (
-      <span className="text-xs text-amber-800">
-        표에서 이 차량을 선택해 [선택 차량 승인]으로 조건부 요청합니다.
-      </span>
     );
   }
 
