@@ -189,6 +189,9 @@ export function VatClosePanel() {
               {purchase.specialPending.count > 0 && (
                 <Line label="특례 판정 대기" sub="공제 대상액에서 보류" n={purchase.specialPending.count} amount={purchase.specialPending.amount} tone="amber" />
               )}
+              {purchase.stolenHold.count > 0 && (
+                <Line label="도난 차량 · 공제 보류" sub="매입 취소 예정 · 매입처 계약 해제와 수정세금계산서 대상" n={purchase.stolenHold.count} amount={purchase.stolenHold.amount} tone="amber" />
+              )}
               {purchase.reviewPending.count > 0 && (
                 <Line label="발행 불가 사유 검토 중" n={purchase.reviewPending.count} amount={purchase.reviewPending.amount} tone="amber" />
               )}

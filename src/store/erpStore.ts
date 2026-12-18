@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { exceptionSamples, resolveSample as resolveSampleIn, SAMPLE_CASES, SAMPLE_IDS } from "@/data/exceptions";
 import { generate, RATE } from "@/data/generate";
-import { balances, type PaymentKind } from "@/domain/settlement";
+import { balances, paymentHold, type PaymentKind } from "@/domain/settlement";
 import { docMismatches } from "@/domain/documents";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { mockInvoice } from "@/data/mockInvoice";
@@ -536,9 +536,11 @@ export const useErpStore = create<ErpState>()(
           const v = findVehicle(id);
           if (!v) return notFound(id);
           if (v.sample) return { ok: false, message: "검증 예외 샘플은 거래 대금을 기록하지 않습니다." };
+          const hold = kind === "paid" ? paymentHold(v) : null;
+          if (hold) return { ok: false, message: `${hold.title} · ${hold.detail}` };
           const b = balances(v);
           const left = kind === "paid" ? b.payable : b.receivable;
-          if (left === null) return { ok: false, message: "매출을 먼저 확정하세요." };
+          if (left === null) return { ok: false, message: v.lookup.result === "stolen" ? "도난 차량은 선적할 수 없어 매출 입금을 기록하지 않습니다." : "매출을 먼저 확정하세요." };
           if (!Number.isSafeInteger(amount) || amount <= 0 || amount > left) {
             return { ok: false, message: `잔액 ${won(left)} 이내의 금액을 원 단위로 입력하세요.` };
           }

@@ -100,6 +100,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
   const special = bucket(); // 중고차 특례(의제매입) 공제
   const specialPending = bucket();
   const reviewPending = bucket();
+  const stolenHold = bucket(); // 도난 차량: 매입 취소 예정이라 증빙이 있어도 공제 보류
   const pending = bucket(); // 세금계산서 발행 대기
   const pendingShipped = bucket(); // 그중 조건부로 이미 나간 차량
   const nonDeductible: NonDeductible[] = []; // 공제 제외 (현재 증빙 기준)
@@ -128,7 +129,10 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
 
     const vat = inputVat(p.amount);
     const r5 = e.issues.find((i) => i.code === "R5");
-    if (p.deductionMethod === "usedCarSpecial") {
+    // 도난 차량은 매입을 취소하게 되므로(계약 해제 → 수정세금계산서) 세금계산서가 매칭돼 있어도 공제에 넣지 않는다.
+    // 압류·저당은 매입 거래 자체는 유효해 공제는 그대로 두고 선적·지급만 막는다.
+    if (v.lookup.result === "stolen") add(stolenHold, v.id, vat);
+    else if (p.deductionMethod === "usedCarSpecial") {
       if (specialPendingReasons(v).length) add(specialPending, v.id, vat);
       else if (r5) nonDeductible.push({ id: v.id, reason: "중고차 특례 제외 (제작 1년 미만 수출)", amount: r5.amount ?? 0 });
       else {
@@ -164,7 +168,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
 
   return {
     sales: { shipped, shippedNext, shippedNoDate, approvedUnshipped, zeroRate, zeroRateUnsure, domestic, notShippable, beforeInvoice },
-    deductible, special, specialPending, reviewPending, pending, pendingShipped, nonDeductible, r2, lines };
+    deductible, special, specialPending, reviewPending, stolenHold, pending, pendingShipped, nonDeductible, r2, lines };
 }
 
 export function vatClose(
@@ -252,7 +256,7 @@ export function vatClose(
 
   return {
     sales: b.sales,
-    purchase: { deductible, special, specialPending: b.specialPending, reviewPending: b.reviewPending, pending, pendingShipped, priorPending: PRIOR_PENDING_VAT, nonDeductible, nonDeductibleTotal },
+    purchase: { deductible, special, specialPending: b.specialPending, reviewPending: b.reviewPending, stolenHold: b.stolenHold, pending, pendingShipped, priorPending: PRIOR_PENDING_VAT, nonDeductible, nonDeductibleTotal },
     cards,
     lines: b.lines,
     todos,
