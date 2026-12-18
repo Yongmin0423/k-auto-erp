@@ -222,6 +222,14 @@ export function PurchaseDialog({ onClose, onDone }: { onClose: () => void; onDon
               <div className="mt-1 rounded bg-slate-50 px-2 py-1.5 text-slate-600">해당 없음 (개인 매입 · 중고차 특례)</div>
             </div>
           )}
+          {f.counterpartyType !== "individual" && f.taxInvoice === "missing" && (
+            <label className="col-span-2">
+              <span className="text-slate-600">발행 불가 사유 (회계 확인 요청)</span>
+              <input className={input} value={f.missingReason ?? ""}
+                placeholder="매입처의 회신 내용과 확인 근거를 입력하세요"
+                onChange={(e) => set({ missingReason: e.target.value })} />
+            </label>
+          )}
         </section>
 
         <div className="mt-3 space-y-1 text-xs">
@@ -255,6 +263,7 @@ export function PurchaseDialog({ onClose, onDone }: { onClose: () => void; onDon
               </li>
             ))}
           </ul>
+          <p className="mt-2 text-xs text-slate-500">정상 예시 VIN은 첨부 원본과 자동 대조합니다. 그 외 VIN과 추가 첨부는 회계 확인 후 승인할 수 있습니다.</p>
           {lacking.length > 0 && (
             <p className="mt-2 text-xs text-amber-700">빠진 서류({lacking.join(", ")})는 매입 확정 후 &apos;매입 서류 누락&apos;으로 선적이 보류됩니다. 나중에 올려도 됩니다.</p>
           )}

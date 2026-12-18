@@ -16,7 +16,7 @@ const CARD_TONE: Record<CardKey, string> = {
   r2: "text-red-700",
 };
 
-// ② 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
+// ③ 부가세 마감: 회계의 기본 화면. 차량을 하나씩 보지 않고, 신고 전에 무엇이 끝나야 하는지와 금액을 본다.
 export function VatClosePanel() {
   const vehicles = useErpStore((s) => s.vehicles);
   const approvals = useErpStore((s) => s.approvals);
@@ -117,6 +117,11 @@ export function VatClosePanel() {
         </div>
       )}
 
+      {card === "pending" && purchase.pending.count > 0 && (
+        <Link href="/settlement?view=invoices" className="inline-block text-sm font-medium text-teal-800 underline">
+          미매칭 {purchase.pending.count}대 일괄 대사 →
+        </Link>
+      )}
       {card && (
         <CardDrill
           title={c.cards.find((x) => x.key === card)!.label}
@@ -152,6 +157,11 @@ export function VatClosePanel() {
                 <div className="font-medium">
                   {t.label} <span className={t.ids.length ? "text-amber-700" : "text-emerald-700"}>{t.ids.length}대</span>
                 </div>
+                {t.key === "invoice" && t.ids.length > 0 && (
+                  <Link href="/settlement?view=invoices" className="my-1 inline-block rounded-md bg-teal-800 px-3 py-1.5 text-xs font-medium text-white">
+                    ② 정산 관리에서 {t.ids.length}대 대사하기 →
+                  </Link>
+                )}
                 <div className="text-xs text-slate-500">{t.hint}</div>
                 {t.ids.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-x-2 font-mono text-xs text-slate-600">
@@ -171,14 +181,20 @@ export function VatClosePanel() {
 
       <section className="grid grid-cols-2 gap-4 text-sm">
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <h3 className="font-medium">매입세액 · 부가세가 새지 않나요?</h3>
+          <h3 className="font-medium">매입세액 현황</h3>
           <table className="mt-3 w-full">
             <tbody className="divide-y divide-slate-100">
               <Line label="일반 공제 대상 (세금계산서 매칭)" n={purchase.deductible.count} amount={purchase.deductible.amount} />
               <Line label="중고차 특례 공제 (개인 매입)" n={purchase.special.count} amount={purchase.special.amount} />
+              {purchase.specialPending.count > 0 && (
+                <Line label="특례 판정 대기" sub="공제 대상액에서 보류" n={purchase.specialPending.count} amount={purchase.specialPending.amount} tone="amber" />
+              )}
+              {purchase.reviewPending.count > 0 && (
+                <Line label="발행 불가 사유 검토 중" n={purchase.reviewPending.count} amount={purchase.reviewPending.amount} tone="amber" />
+              )}
               <Line
-                label="증빙 미수취 (세금계산서 발행 대기)"
-                sub={`${purchase.pendingShipped.count ? `조건부로 나간 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}기한 내 오면 공제`}
+                label="증빙 미매칭 (수취 대기·대조 미완료)"
+                sub={`${purchase.pendingShipped.count ? `조건부 승인 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}대조·매칭 후 공제 대상에 반영`}
                 n={purchase.pending.count}
                 amount={purchase.pending.amount}
                 tone="amber"
@@ -198,7 +214,7 @@ export function VatClosePanel() {
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <h3 className="font-medium">매출 · 매입과 매출의 짝이 맞나요? <span className="text-xs font-normal text-slate-500">(공급시기 = B/L 선적일)</span></h3>
+          <h3 className="font-medium">매출 현황 <span className="text-xs font-normal text-slate-500">(공급시기 = B/L 선적일)</span></h3>
           <table className="mt-3 w-full">
             <tbody className="divide-y divide-slate-100">
               <Line label="선적 완료 · 이번 기간 영세율 실적" sub={`B/L 선적일이 ${PERIOD.label.split(" ")[0]} ${PERIOD.label.split(" ")[1]} 안 · 이번 신고 대상`} n={sales.shipped.count} amount={sales.shipped.amount} tone="strong" />
@@ -214,7 +230,7 @@ export function VatClosePanel() {
               <Line label="국내 매출 확정 (매출세액 10%)" n={sales.domestic.count} amount={sales.domestic.amount} tone="red" />
               <Line label="선적 불가 (압류·도난 등, 신고 제외)" n={sales.notShippable.count} amount={sales.notShippable.amount} />
               {sales.beforeInvoice.count > 0 && (
-                <Line label="새로 매입 · 인보이스·수출신고 전 (집계 제외)" n={sales.beforeInvoice.count} amount={sales.beforeInvoice.amount} />
+                <Line label="신규 매출 미확정 (집계 제외)" n={sales.beforeInvoice.count} amount={sales.beforeInvoice.amount} />
               )}
             </tbody>
           </table>
@@ -226,7 +242,7 @@ export function VatClosePanel() {
 
       <section className="rounded-lg border border-slate-200 bg-white p-5 text-sm">
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="font-medium">예외 처리 내역 · 감사 때 설명할 수 있나요?</h3>
+          <h3 className="font-medium">예외 처리 내역</h3>
           <button onClick={download} className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-100">
             감사용 내역 내려받기 (CSV)
           </button>
@@ -263,7 +279,7 @@ export function VatClosePanel() {
     </div>
       {openRow && (
         <div className="sticky top-4">
-          <VehicleDrawer row={openRow} onClose={() => setOpenId(null)} notify={setToast} />
+          <VehicleDrawer key={openRow.v.id} row={openRow} onClose={() => setOpenId(null)} notify={setToast} />
         </div>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>}

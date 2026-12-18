@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { won } from "@/domain/format";
-import { invoiceDeadlines, invoiceDueOf } from "@/domain/limit";
+import { planApproval, exclusionSummary } from "@/domain/approval";
+import { invoiceDueOf } from "@/domain/limit";
 import { inputVat } from "@/domain/rules";
 import { useErpStore } from "@/store/erpStore";
 import type { Row } from "./useBoard";
@@ -19,22 +20,17 @@ export function ApproveDialog({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
-  const { approve, today, vehicles, approvals } = useErpStore();
-  const { overdue } = invoiceDeadlines(vehicles, approvals, today);
-  const stopped = overdue.length > 0;
-  const normal = rows.filter((r) => r.status === "approvable");
-  const cond = rows.filter((r) => r.status === "conditional");
-  const condSum = cond.reduce((a, r) => a + inputVat(r.v.purchase.amount), 0);
+  const { approve, today, vehicles, approvals, settings, lookingUp } = useErpStore();
+  const ids = rows.map((r) => r.v.id);
+  const { normal, conditional: cond, excluded } = planApproval(ids, vehicles, approvals, settings, { today, lookingUp });
+  const condSum = cond.reduce((a, v) => a + inputVat(v.purchase.amount), 0);
   const [reason, setReason] = useState("매입처 월합계 세금계산서 발행 대기");
   // 기한은 승인일이 아니라 각 차량의 매입일(공급일)로 정해진다.
-  const dues = [...new Set(cond.map((r) => invoiceDueOf(r.v)))].sort();
+  const dues = [...new Set(cond.map(invoiceDueOf))].sort();
   const [error, setError] = useState("");
 
   const submit = () => {
-    const res = approve(
-      rows.map((r) => r.v.id),
-      cond.length && !stopped ? { reason } : undefined,
-    );
+    const res = approve(ids, cond.length ? { reason: reason.trim() } : undefined);
     if (!res.ok) return setError(res.message);
     onDone(res.message);
   };
@@ -60,19 +56,14 @@ export function ApproveDialog({
           )}
         </dl>
 
-        {cond.length > 0 && stopped && (
+        {excluded.length > 0 && (
           <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            ⛔ 세금계산서 수취 기한을 넘긴 조건부 건이 {overdue.length}건 있어(
-            {overdue
-              .slice(0, 3)
-              .map((x) => x.v.id)
-              .join(", ")}
-            {overdue.length > 3 ? " 등" : ""}) <b>신규 조건부 승인이 멈춰 있습니다.</b> 조건부 {cond.length}대는 이번 승인에서 빠지고, 승인 가능 차량만
-            승인됩니다.
+            <b>승인 제외 {excluded.length}대</b> · {exclusionSummary(excluded)}
+            <p>{excluded[0].next}</p>
           </div>
         )}
 
-        {cond.length > 0 && !stopped && (
+        {cond.length > 0 && (
           <div className="mt-4 space-y-3 rounded-lg bg-amber-50 p-4 text-sm">
             <div className="font-medium text-amber-900">조건부 선적 요청 (세금계산서 발행 대기)</div>
             <label className="block">
@@ -80,8 +71,9 @@ export function ApproveDialog({
               <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5" />
             </label>
             <div>
-              <span className="text-slate-600">세금계산서 수취 기한</span>
-              <div className="mt-1 font-medium">{dues.join(", ")} (매입일이 속한 달의 다음 달 10일 · 월합계 발행 기한)</div>
+              <span className="text-slate-600">월합계 세금계산서 수취 기한</span>
+              <div className="mt-1 font-medium">{dues.join(", ")}</div>
+              <p className="text-xs text-slate-600">매입일 기준 다음 달 10일이 주말·공휴일이면 다음 영업일로 조정합니다. 사내 수취 기한은 발급 기한과 같습니다.</p>
               <p className="mt-1 text-xs text-slate-500">홈택스에서 세금계산서가 매칭되면 차감한 매입세액만큼 한도가 돌아옵니다.</p>
             </div>
           </div>
@@ -98,7 +90,7 @@ export function ApproveDialog({
           <button onClick={onClose} className="rounded-md border border-slate-300 px-4 py-2 text-sm">
             취소
           </button>
-          <button onClick={submit} className="rounded-md bg-slate-900 px-4 py-2 text-sm text-white">
+          <button onClick={submit} disabled={(!normal.length && !cond.length) || (!!cond.length && !reason.trim())} className="rounded-md bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-40">
             재검사 후 승인
           </button>
         </div>

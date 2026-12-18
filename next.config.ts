@@ -5,6 +5,7 @@ import type { NextConfig } from "next";
 // Next 16 문서: static export는 cacheComponents·partialPrefetching을 아직 지원하지 않으므로 끈다.
 const nextConfig: NextConfig = {
   output: "export",
+  trailingSlash: true, // 정산·마감 상세 링크를 정적 서버에서 새로고침해도 각 경로의 index.html을 연다.
   images: { unoptimized: true },
   turbopack: {
     rules: {

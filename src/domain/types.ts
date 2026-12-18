@@ -12,7 +12,22 @@ export interface DocItem {
   status: DocStatus;
 }
 
+export interface DomesticDraft {
+  buyer: string;
+  amountKrw: number;
+}
+
+export interface InvoiceLine {
+  number: string;
+  supplier: string;
+  month: string;
+  supply: number;
+  vat: number;
+}
+
 export interface Vehicle {
+  // 실제로 확인한 대금 누계(원). 증빙과 선적 여부는 별도로 판정한다.
+  settlement?: { paid: number; received: number };
   id: string;
   vin: string; // 압류·도난 조회에 쓴 VIN (등록원부 기준)
   model: string;
@@ -33,9 +48,17 @@ export interface Vehicle {
     amount: number; // 매입가 (한도 계산 기준)
     purchasedAt: string; // 매입일 = 매입 세금계산서의 공급일. 수취 기한은 이 날짜로 정해지고 시연 기준일과 무관하다.
     deductionMethod: "general" | "usedCarSpecial";
-    // 매입 세금계산서 (홈택스 매칭 결과). pending: 매입처가 월합계로 다음 달 10일까지 발행 예정
+    // 매입 세금계산서 (홈택스 매칭 결과). pending: 매입처의 월합계 발급 대기
     // missing: 발행 대상인데 받을 수 없음(현금 거래 등) / none: 개인 매입처럼 세금계산서 대상이 아님
     taxInvoice: "verified" | "pending" | "missing" | "none";
+    invoiceReview?: {
+      reason: string;
+      requestedAt: string;
+      confirmedAt?: string;
+      rejection?: { reason: string; at: string };
+    };
+    receivedInvoice?: InvoiceLine; // 수취 후 매칭 전까지 대조할 자료
+    invoiceNumber?: string; // 모의 대사로 연결한 세금계산서 승인번호
     documents: DocItem[];
   };
 
@@ -49,7 +72,14 @@ export interface Vehicle {
     amountUsd: number;
     amountKrw: number;
     // 매출 유형 충돌에서 영업이 "국내 판매가 맞음"을 고른 기록. 회계가 확인하면 수출 대상에서 빠진다.
-    domesticClaim?: { at: string; reason: string; confirmedAt?: string };
+    domesticDraft?: DomesticDraft;
+    domesticClaim?: {
+      at: string;
+      reason: string;
+      confirmedAt?: string;
+      // 신규 인보이스에서 요청한 경우 반려 시 작성 중이던 수출 입력값도 복원한다.
+      exportDraft?: { buyer: string; buyerCountry: string; amountUsd: number };
+    };
     // 회계가 국내 판매 정정을 반려한 기록. 영업이 다시 처리하면 지운다.
     domesticRejected?: { at: string; reason: string };
   };
@@ -64,7 +94,7 @@ export interface Vehicle {
   // 포워더 B/L 선적 목록에서 붙은 선적 정보. shippedAt(본선 적재일)이 공급시기이고 빈 문자열이면 선적일 미입력이다.
   shipment?: { blNo: string; shippedAt: string };
 
-  // 화면에서 새로 매입 등록한 차량의 진행 단계. 없으면 매입·인보이스·수출신고가 모두 들어온 차량이다.
+  // 화면에서 새로 매입 등록한 차량의 진행 단계. 국내 판매 검토로 넘어가면 수출 단계는 비운다.
   // invoiceDraft: 매입 확정, 인보이스 작성 전·작성 중 / declarationWait: 인보이스 확정, 수출신고 결과 대기
   stage?: "invoiceDraft" | "declarationWait";
   registeredAt?: string; // 화면에서 매입 확정한 시각 (신규 표시)
@@ -108,7 +138,7 @@ export interface Approval {
   at: string;
   role: string;
   reason?: string;
-  dueDate?: string; // 승인 당시 기록한 세금계산서 수취 기한 (화면은 매입일로 다시 계산하며 같은 값)
+  dueDate?: string; // 승인 당시 기록한 세금계산서 수취 기한 (현재 기한은 매입일과 휴일 자료로 다시 계산)
   amount: number; // 조건부: 한도에서 차감한 매입세액
 }
 

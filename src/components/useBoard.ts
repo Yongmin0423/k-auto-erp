@@ -3,7 +3,8 @@
 import { useMemo } from "react";
 import { invoiceDeadlines, limitUsage } from "@/domain/limit";
 import { loadDeadlines } from "@/domain/shipment";
-import { evaluate } from "@/domain/rules";
+import { invoiceState } from "@/domain/invoiceMatch";
+import { evaluate, needsManufactureDate } from "@/domain/rules";
 import {
   accountingFocus,
   displayStatus,
@@ -25,8 +26,24 @@ export interface Row {
   approval?: Approval;
   status: DisplayStatus;
   needsAccounting: boolean;
+  review: ReturnType<typeof reviewFor>;
+  invoiceHeld: boolean;
   rejected?: Rejection; // 회계가 반려해 영업에게 돌아온 건
   focus: AccountingFocus; // 회계 화면의 우선 확인일·관련 세액
+}
+
+// 처리함 버튼과 상세 패널이 같은 검토 사유를 먼저 보여주도록 한다.
+const reviewLabels: Record<string, string> = {
+  OWNER_MISMATCH: "명의 검토",
+  DOMESTIC_CLAIM: "국내 판매 검토",
+  INVOICE_REVIEW: "발행 불가 검토",
+  DOC_UNVERIFIED: "매입 서류 확인",
+};
+
+function reviewFor(v: Vehicle, e: Evaluation) {
+  const issue = e.issues.find(i => i.owner === "accounting" && reviewLabels[i.code]);
+  if (issue) return { label: reviewLabels[issue.code], issue };
+  if (needsManufactureDate(v)) return { label: "제작일 확인", issue: undefined };
 }
 
 // 화면 전체가 쓰는 계산 결과. 저장된 사실 → evaluate → 표시 상태
@@ -43,7 +60,9 @@ export function useBoard() {
       const approval = byId.get(v.id);
       const status = displayStatus(v, e, approval);
       const needsAccounting = needsAccountingOf(v, status, approval);
-      return { v, e, approval, status, needsAccounting, rejected: rejectionOf(v, status), focus: accountingFocus(v, e) };
+      const review = needsAccounting ? reviewFor(v, e) : undefined;
+      const invoiceHeld = !!v.purchase.receivedInvoice && invoiceState(v, vehicles) === "대조 보류";
+      return { v, e, approval, status, needsAccounting, review, invoiceHeld, rejected: rejectionOf(v, status), focus: accountingFocus(v, e) };
     });
     const counts = {
       shipped: 0,
@@ -59,9 +78,13 @@ export function useBoard() {
     const rejectedCount = rows.filter((r) => r.rejected).length;
     const limit = limitUsage(vehicles, approvals, settings);
     const deadlines = invoiceDeadlines(vehicles, approvals, today);
-    // ② 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
+    // ③ 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
     const b = closeBuckets(vehicles, approvals, settings);
-    const closeSets = { invoiceOpen: new Set(b.pending.ids), zeroUnsure: new Set(b.sales.zeroRateUnsure.ids) };
+    const closeSets = {
+      invoiceOpen: new Set(b.pending.ids),
+      conditionalCount: b.pendingShipped.count,
+      zeroUnsure: new Set(b.sales.zeroRateUnsure.ids),
+    };
     const loads = loadDeadlines(vehicles, approvals, today);
     return { rows, counts, accountingCount, rejectedCount, limit, deadlines, loads, closeSets };
   }, [vehicles, approvals, settings, today]);

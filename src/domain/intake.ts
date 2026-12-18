@@ -1,6 +1,7 @@
 import { BASE_DOCS } from "./checklist";
+import { invoiceDueDate } from "./format";
 import { inputVat } from "./rules";
-import type { CounterpartyType, LookupResult, SaleType, Vehicle } from "./types";
+import type { DomesticDraft, CounterpartyType, LookupResult, SaleType, Vehicle } from "./types";
 
 // 새 차량 한 대의 매입 등록 → 인보이스 작성 → 수출신고 결과까지. 화면 코드와 섞지 않는 순수 함수다.
 
@@ -15,6 +16,7 @@ export interface PurchaseForm {
   purchasedAt: string;
   // 매매상사·경매장만: 월합계로 발행 예정 / 발행되지 않는 거래. 개인 매입은 세금계산서 대상이 아니다.
   taxInvoice: "pending" | "missing";
+  missingReason?: string;
   docs: string[]; // 첨부한 필수 서류
 }
 
@@ -24,6 +26,7 @@ export interface InvoiceDraft {
   invoiceVin: string;
   amountUsd: number;
   saleType: SaleType;
+  domesticDraft?: DomesticDraft;
 }
 
 const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -44,21 +47,22 @@ export const deductionOf = (t: CounterpartyType) => (t === "individual" ? "usedC
 export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: string }[] {
   const vat = inputVat(f.amount || 0);
   if (f.counterpartyType === "individual") {
-    return [{ tone: "ok", text: "개인 매입이라 세금계산서 대상이 아닙니다. 중고차 특례(매입가 × 10/110)로 공제하고, 수출신고 수리 후 제작 1년 미만이면 제외됩니다." }];
+    return [{ tone: "ok", text: "개인 매입이라 세금계산서 대상이 아닙니다. 필수 서류·명의·제작일·수출신고 수리일을 확인한 뒤 특례 공제 여부를 판정합니다." }];
   }
   if (f.taxInvoice === "missing") {
     return [
       {
         tone: "warn",
-        text: `일반 공제 대상인데 세금계산서가 발행되지 않는 거래입니다. 매입세액 ${vat.toLocaleString("ko-KR")}원은 공제 제외액에 들어갑니다. 선적은 별도로 판정합니다.`,
+        text: `일반 공제 대상인데 세금계산서가 발행되지 않는 거래입니다. 회계가 발행 불가 사유를 확인할 때까지 선적 승인과 매입세액 ${vat.toLocaleString("ko-KR")}원 판정을 보류합니다.`,
       },
     ];
   }
+  const due = f.purchasedAt ? `발급 기한과 같은 ${invoiceDueDate(f.purchasedAt)}까지 수취합니다.` : "매입일을 입력하면 기한을 계산합니다.";
   return [
     {
       tone: "ok",
       text:
-        `월합계 세금계산서 발행 대기로 등록합니다. 수취 기한은 매입일 기준 다음 달 10일입니다. 받기 전에는 이 차량의 매입세액 ${vat.toLocaleString("ko-KR")}원이 미수취 매입세액 한도 안에 들어갈 때만 조건부로 보낼 수 있습니다.` +
+        `월합계 세금계산서 발행 대기로 등록합니다. ${due} 받기 전에는 이 차량의 매입세액 ${vat.toLocaleString("ko-KR")}원이 미수취 매입세액 한도 안에 들어갈 때만 조건부로 보낼 수 있습니다.` +
         (f.paymentMethod === "cash" ? " 현금 결제여도 세금계산서가 발행되면 공제됩니다." : ""),
     },
   ];
@@ -66,6 +70,7 @@ export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: str
 
 export function missingPurchaseFields(f: PurchaseForm): string[] {
   const out: string[] = [];
+  if (f.counterpartyType !== "individual" && f.taxInvoice === "missing" && !f.missingReason?.trim()) out.push("발행 불가 사유");
   if (!f.vin) out.push("VIN");
   if (!f.counterpartyName.trim()) out.push("매입처");
   if (!(f.amount > 0)) out.push("매입가");
@@ -98,7 +103,7 @@ export function vehicleFromPurchase(
     vin: f.vin,
     model: f.model,
     year: f.year,
-    manufacturedAt: `${f.year}-01-15`,
+    manufacturedAt: "", // 연식으로 제작일을 추정하지 않는다.
     purchase: {
       counterpartyType: f.counterpartyType,
       counterpartyName: f.counterpartyName.trim(),
@@ -110,6 +115,8 @@ export function vehicleFromPurchase(
       purchasedAt: f.purchasedAt,
       deductionMethod: deductionOf(f.counterpartyType),
       taxInvoice: individual ? "none" : f.taxInvoice,
+      invoiceReview: !individual && f.taxInvoice === "missing" && f.missingReason?.trim()
+        ? { reason: f.missingReason.trim(), requestedAt: registeredAt } : undefined,
       documents: BASE_DOCS[f.counterpartyType].map((name) => ({ name, status: f.docs.includes(name) ? "uploaded" : "missing" })),
     },
     lookup,
@@ -133,7 +140,7 @@ export interface FieldProblem {
 
 export function invoiceProblems(v: Vehicle, d: InvoiceDraft): FieldProblem[] {
   const out: FieldProblem[] = [];
-  if (!d.buyer) out.push({ field: "buyer", kind: "required", cause: "바이어를 고르세요." });
+  if (!d.domesticDraft && !d.buyer) out.push({ field: "buyer", kind: "required", cause: "바이어를 고르세요." });
   if (!d.invoiceVin) out.push({ field: "invoiceVin", kind: "required", cause: "인보이스에 적을 VIN을 입력하세요." });
   else if (d.invoiceVin !== v.vin) {
     out.push({
@@ -144,6 +151,15 @@ export function invoiceProblems(v: Vehicle, d: InvoiceDraft): FieldProblem[] {
       fixLabel: "매입 VIN으로 맞추기",
       fix: { invoiceVin: v.vin },
     });
+  }
+  if (d.domesticDraft) {
+    const { buyer, amountKrw } = d.domesticDraft;
+    if (!buyer.trim()) out.push({ field: "buyer", kind: "required", cause: "국내 매수인을 입력하세요." });
+    if (!Number.isSafeInteger(amountKrw) || amountKrw <= 0) {
+      out.push({ field: "domesticDraft", kind: "required", cause: "공급가액을 원 단위 양수로 입력하세요." });
+    }
+    if (d.saleType !== "domesticTaxable") out.push({ field: "saleType", kind: "conflict", cause: "국내 판매는 국내 과세를 선택하세요." });
+    return out;
   }
   if (!(d.amountUsd > 0)) out.push({ field: "amountUsd", kind: "required", cause: "수출 금액(USD)을 입력하세요." });
   if (d.buyer && d.saleType === "domesticTaxable") {

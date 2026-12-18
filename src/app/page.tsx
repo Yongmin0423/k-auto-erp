@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApproveDialog } from "@/components/ApproveDialog";
 import { PurchaseDialog } from "@/components/PurchaseDialog";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -32,53 +32,75 @@ type Filter =
 
 const CHIPS: {
   key: Filter;
+  icon: string;
   label: string;
   count: (c: Record<DisplayStatus, number>) => number;
   cls: string;
 }[] = [
   {
     key: "shipped",
-    label: "🚢 선적 완료",
+    icon: "🚢",
+    label: "선적 완료",
     count: (c) => c.shipped,
     cls: "text-slate-800",
   },
   {
     key: "approved",
-    label: "✅ 승인 완료",
+    icon: "✅",
+    label: "승인 완료",
     count: (c) => c.approved,
     cls: "text-emerald-700",
   },
   {
     key: "approvable",
-    label: "🟢 승인 가능",
+    icon: "🟢",
+    label: "승인 가능",
     count: (c) => c.approvable,
     cls: "text-emerald-700",
   },
   {
     key: "conditional",
-    label: "🟡 조건부 후보",
+    icon: "🟡",
+    label: "조건부 후보",
     count: (c) => c.conditional,
     cls: "text-amber-700",
   },
   {
     key: "salesFix",
-    label: "🔧 영업 처리 필요",
+    icon: "🔧",
+    label: "영업 처리 필요",
     count: (c) => c.salesFix,
     cls: "text-sky-700",
   },
   {
     key: "accountingCheck",
-    label: "🔍 회계 확인 중",
+    icon: "🔍",
+    label: "회계 확인 중",
     count: (c) => c.accountingCheck,
     cls: "text-violet-700",
   },
   {
     key: "blocked",
-    label: "🔴 선적 차단",
+    icon: "🔴",
+    label: "선적 차단",
     count: (c) => c.blocked,
     cls: "text-red-700",
   },
 ];
+
+function AccountingAction({ row, open }: { row: Row; open: () => void }) {
+  const { v, review, invoiceHeld } = row;
+  const style = "inline-block rounded-md bg-teal-50 px-2.5 py-1.5 font-medium text-teal-900 hover:bg-teal-100";
+  if (review || v.sample || (v.purchase.taxInvoice !== "pending" && row.e.issues.length > 0)) {
+    return <button className={style} onClick={open}>{review?.label ?? "상세 보기"} →</button>;
+  }
+  const pending = v.purchase.taxInvoice === "pending";
+  return (
+    <Link className={style} href={`/settlement?vehicle=${v.id}${pending ? "&view=invoices" : ""}`}>
+      {invoiceHeld ? "보류 사유 확인" : pending ? "증빙 대사" : "대금 확인"} →
+    </Link>
+  );
+}
 
 // ① 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
 export default function VehicleWorkPage() {
@@ -129,15 +151,6 @@ export default function VehicleWorkPage() {
     setSort((s) =>
       s?.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null,
     );
-
-  // 역할을 '회계'로 바꾸면 회계 확인이 필요한 차량만 기본으로 보여준다. (렌더 중 이전 값과 비교해 조정)
-  const [prevRole, setPrevRole] = useState(role);
-  if (role !== prevRole) {
-    setPrevRole(role);
-    setFilter(role === "accounting" ? "accounting" : "all");
-    setSelected(new Set());
-    setSort(null);
-  }
 
   useEffect(() => {
     if (!toast) return;
@@ -221,8 +234,23 @@ export default function VehicleWorkPage() {
   const allChecked =
     visibleSelectable.length > 0 &&
     visibleSelectable.every((r) => selected.has(r.v.id));
+  const workArea = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isAcc && openId) workArea.current?.scrollIntoView({ block: "nearest" });
+  }, [isAcc, openId]);
   const openRow = rows.find((r) => r.v.id === openId);
+  const conditionalCount = closeSets.conditionalCount;
+  const allInvoices = filter === "invoiceOpen";
+  const batchCount = allInvoices ? closeSets.invoiceOpen.size : filter === "accounting" ? conditionalCount : 0;
   const sampleCount = rows.filter((r) => r.v.sample).length;
+  const clearButton = (filter !== "all" || toolsOn) && (
+    <button
+      onClick={clearAll}
+      className="ml-auto text-xs text-slate-500 underline"
+    >
+      필터 해제 ({rows.length}대 전체)
+    </button>
+  );
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -237,45 +265,117 @@ export default function VehicleWorkPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-baseline gap-2">
-        <h2 className="font-semibold text-slate-900">선적 상태</h2>
-        <span className="text-sm text-slate-500">
-          전체 {rows.length}대 · 숫자를 누르면 해당 차량만 표에 보입니다
-        </span>
-      </div>
-      <section className="-mt-2 grid grid-cols-7 gap-3">
-        {CHIPS.map((c) => (
-          <button
-            key={c.key}
-            onClick={() => setFilter(filter === c.key ? "all" : c.key)}
-            className={`rounded-lg border bg-white p-3 text-left transition ${
-              filter === c.key
-                ? "border-slate-900 ring-2 ring-slate-900"
-                : "border-slate-200 hover:border-slate-400"
-            }`}
-          >
-            <div className="text-sm text-slate-600">{c.label}</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className={`text-2xl font-semibold ${c.cls}`}>
-                {c.count(counts)}
-              </span>
-              {c.key === "salesFix" && rejectedCount > 0 && (
-                <span className="text-xs font-medium text-red-700">
-                  ↩ 반려 {rejectedCount}
-                </span>
-              )}
-            </div>
-          </button>
-        ))}
-      </section>
+      {isAcc && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">회계 업무</h2>
+            <Link href="/control" className="text-sm font-medium text-teal-800 hover:underline">부가세 마감 →</Link>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                [
+                  "accounting",
+                  "내 처리함",
+                  accountingCount,
+                  "회계가 지금 조치할 수 있는 건 (서류·명의·발행 불가 확인, 국내 정정과 조건부 승인 건 매칭)",
+                ],
+                [
+                  "invoiceOpen",
+                  "세금계산서 미매칭",
+                  closeSets.invoiceOpen.size,
+                  "부가세 마감의 '증빙 미매칭'과 같은 차량. 매입처 발행을 기다리는 건 포함",
+                ],
+                [
+                  "zeroUnsure",
+                  "영세율 근거 미확정",
+                  closeSets.zeroUnsure.size,
+                  "부가세 마감의 '영세율 근거 미확정'과 같은 차량. 대부분 영업 수정 대기",
+                ],
+              ] as const
+            ).map(([k, label, n, hint]) => (
+              <button
+                key={k}
+                onClick={() => setFilter(filter === k ? "all" : k)}
+                title={hint}
+                aria-pressed={filter === k}
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 aria-pressed:border-slate-900 aria-pressed:bg-slate-900 aria-pressed:text-white"
+              >
+                {label} <b>{n}</b>
+              </button>
+            ))}
+            {batchCount > 0 && (
+              <Link href={allInvoices ? "/settlement?view=invoices" : "/settlement?view=conditional"}
+                className="rounded-md bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:bg-teal-900 md:ml-auto">
+                {allInvoices ? "미매칭 전체" : "조건부 승인"} {batchCount}건 {batchCount === 1 ? "대사" : "일괄 대사"} →
+              </Link>
+            )}
+          </div>
+          <p className="mt-3 text-sm text-slate-600">
+            {allInvoices ? "승인 여부와 관계없이 세금계산서를 기다리거나 대조 중인 차량입니다."
+              : filter === "zeroUnsure" ? "차량 상세에서 매출 유형과 수출신고 근거, 처리 담당을 확인하세요."
+              : <>검토 대기 {accountingCount - conditionalCount}건 · 조건부 승인 후 증빙 미매칭 {conditionalCount}건</>}
+          </p>
+        </section>
+      )}
+      {isAcc ? (
+        <section className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
+          <h2 className="mr-1 font-medium">선적 상태 · 전체 {rows.length}대</h2>
+          {CHIPS.map(c => (
+            <button key={c.key} aria-pressed={filter === c.key}
+              onClick={() => setFilter(filter === c.key ? "all" : c.key)}
+              className="rounded px-2 py-1 hover:bg-slate-200 aria-pressed:bg-slate-700 aria-pressed:text-white">
+              {c.label} <b>{c.count(counts)}</b>
+            </button>
+          ))}
+          {clearButton}
+        </section>
+      ) : (
+        <>
+          <div className="flex items-baseline gap-2">
+            <h2 className="font-semibold text-slate-900">선적 상태</h2>
+            <span className="text-sm text-slate-500">
+              전체 {rows.length}대 · 숫자를 누르면 해당 차량만 표에 보입니다
+            </span>
+            {clearButton}
+          </div>
+          <section className="-mt-2 grid grid-cols-7 gap-3">
+            {CHIPS.map((c) => (
+              <button
+                key={c.key}
+                onClick={() => setFilter(filter === c.key ? "all" : c.key)}
+                className={`rounded-lg border bg-white p-3 text-left transition ${
+                  filter === c.key
+                    ? "border-slate-900 ring-2 ring-slate-900"
+                    : "border-slate-200 hover:border-slate-400"
+                }`}
+              >
+                <div className="text-sm text-slate-600">{c.icon} {c.label}</div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className={`text-2xl font-semibold ${c.cls}`}>
+                    {c.count(counts)}
+                  </span>
+                  {c.key === "salesFix" && rejectedCount > 0 && (
+                    <span className="text-xs font-medium text-red-700">
+                      ↩ 반려 {rejectedCount}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </section>
+        </>
+      )}
 
       <section className="flex flex-wrap items-center gap-4 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
         <div className="min-w-[380px] flex-1">
-          <div className="flex justify-between text-xs text-slate-600">
-            <span>미수취 매입세액 한도 (회계가 설정)</span>
-            <span>
-              사용 {won(limit.used)} / {won(limit.total)} ·{" "}
-              <b className="text-slate-900">잔여 {won(limit.available)}</b>
+          <div className="flex justify-between gap-2 text-xs text-slate-600">
+            <span title="회계가 신고·통제 › 통제 설정에서 정합니다">
+              미수취 매입세액 한도
+            </span>
+            <span className="whitespace-nowrap">
+              <b className="text-slate-900">잔여 {won(limit.available)}</b> /{" "}
+              {won(limit.total)}
             </span>
           </div>
           <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -293,7 +393,8 @@ export default function VehicleWorkPage() {
             </div>
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            이전 선적분 {won(limit.prior)} · 이번 조건부 {won(limit.reserved)}
+            사용 {won(limit.used)} = 이전 선적분 {won(limit.prior)} + 이번
+            조건부 {won(limit.reserved)}
           </div>
           {deadlines.overdue.length > 0 && (
             <div className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800">
@@ -337,41 +438,7 @@ export default function VehicleWorkPage() {
             </div>
           )}
         </div>
-        {isAcc ? (
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                [
-                  "accounting",
-                  "내 처리함",
-                  accountingCount,
-                  "회계가 지금 조치할 수 있는 건 (명의 확인·국내 정정 확인·조건부로 나간 차량의 매칭)",
-                ],
-                [
-                  "invoiceOpen",
-                  "세금계산서 미수취",
-                  closeSets.invoiceOpen.size,
-                  "부가세 마감의 '증빙 미수취'와 같은 차량. 매입처 발행을 기다리는 건 포함",
-                ],
-                [
-                  "zeroUnsure",
-                  "영세율 근거 미확정",
-                  closeSets.zeroUnsure.size,
-                  "부가세 마감의 '영세율 근거 미확정'과 같은 차량. 대부분 영업 수정 대기",
-                ],
-              ] as const
-            ).map(([k, label, n, hint]) => (
-              <button
-                key={k}
-                onClick={() => setFilter(filter === k ? "all" : k)}
-                title={hint}
-                className={`rounded-md border px-3 py-1.5 ${filter === k ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-200"}`}
-              >
-                {label} <b>{n}</b>
-              </button>
-            ))}
-          </div>
-        ) : (
+        {!isAcc && (
           <button
             onClick={() =>
               setFilter(filter === "accounting" ? "all" : "accounting")
@@ -379,14 +446,6 @@ export default function VehicleWorkPage() {
             className={`rounded-md border px-3 py-1.5 ${filter === "accounting" ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-200"}`}
           >
             회계 확인 필요 {accountingCount}
-          </button>
-        )}
-        {(filter !== "all" || toolsOn) && (
-          <button
-            onClick={clearAll}
-            className="text-xs text-slate-500 underline"
-          >
-            필터 해제 ({rows.length}대 전체)
           </button>
         )}
         <div className="ml-auto flex items-center gap-2 text-xs">
@@ -441,7 +500,7 @@ export default function VehicleWorkPage() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="🔍 차량 ID · VIN · 차종 · 매입처 · 바이어"
+          placeholder="🔍 차량 ID · VIN · 차종 · 거래처"
           title="차량 ID, VIN(끝자리만 넣어도 됨), 차종, 매입처, 바이어로 찾습니다"
           className="w-52 rounded border border-slate-300 px-2 py-1.5 text-sm"
         />
@@ -541,26 +600,14 @@ export default function VehicleWorkPage() {
           </button>
         </section>
       )}
-      {role === "accounting" && (
-        <p className="text-xs text-slate-500">
-          회계는 선적을 승인하지 않고 예외만 처리합니다. <b>내 처리함</b>은
-          회계가 지금 조치할 건, 나머지 두 칩은 부가세 마감 금액을 만든
-          차량입니다(합산하지 않음). 우선 확인일이 빠른 순으로 정렬됩니다. 금액
-          합계는{" "}
-          <Link href="/control" className="underline">
-            ② 신고·통제 › 부가세 마감
-          </Link>
-          에서 봅니다.
-        </p>
-      )}
 
-      <div className="flex gap-4">
+      <div ref={workArea} className="flex gap-4">
         <div className="h-[calc(100vh-200px)] min-w-0 flex-1 overflow-auto rounded-lg border border-slate-200 bg-white">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500">
               <tr>
-                <th className="w-8 px-3 py-2">
-                  {role === "sales" && (
+                {!isAcc && (
+                  <th className="w-8 px-3 py-2">
                     <input
                       type="checkbox"
                       checked={allChecked}
@@ -575,11 +622,12 @@ export default function VehicleWorkPage() {
                       }
                       title="보이는 차량 중 승인 가능·조건부 전체 선택"
                     />
-                  )}
-                </th>
-                <th className="px-2 py-2 text-left font-normal">상태</th>
+                  </th>
+                )}
+                {isAcc && <th className="px-3 py-2 text-left font-normal whitespace-nowrap">처리할 업무</th>}
+                <th className="px-2 py-2 text-left font-normal whitespace-nowrap">{isAcc ? "선적 상태" : "상태"}</th>
                 <th className="px-2 py-2 text-left font-normal">차량</th>
-                <th className="px-2 py-2 text-left font-normal">VIN</th>
+                {!isAcc && <th className="px-2 py-2 text-left font-normal">VIN</th>}
                 <th className="px-2 py-2 text-left font-normal">매입처</th>
                 <th className="px-2 py-2 text-right font-normal">
                   <button
@@ -594,7 +642,7 @@ export default function VehicleWorkPage() {
                       : " ↕"}
                   </button>
                 </th>
-                <th className="px-2 py-2 text-left font-normal">조회</th>
+                {!isAcc && <th className="px-2 py-2 text-left font-normal">조회</th>}
                 <th className="px-2 py-2 text-left font-normal">매출</th>
                 {isAcc ? (
                   <th className="px-2 py-2 text-left font-normal">
@@ -626,7 +674,7 @@ export default function VehicleWorkPage() {
                   </th>
                 )}
                 {isAcc && (
-                  <th className="px-2 py-2 text-right font-normal">
+                  <th className="px-2 py-2 text-right font-normal whitespace-nowrap">
                     관련 세액
                   </th>
                 )}
@@ -635,14 +683,14 @@ export default function VehicleWorkPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {visible.map((r) => {
-                const first = r.e.issues[0];
+                const first = isAcc ? r.review?.issue ?? r.e.issues[0] : r.e.issues[0];
                 return (
                   <tr
                     key={r.v.id}
                     onClick={() => setOpenId(r.v.id)}
                     className={`cursor-pointer hover:bg-slate-50 ${openId === r.v.id ? "bg-slate-100" : ""}`}
                   >
-                    <td
+                    {!isAcc && <td
                       className="px-3 py-2"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -657,41 +705,60 @@ export default function VehicleWorkPage() {
                             : undefined
                         }
                       />
-                    </td>
+                    </td>}
+                    {isAcc && (
+                      <td className="px-3 py-1.5 text-xs whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                        <AccountingAction row={r} open={() => setOpenId(r.v.id)} />
+                      </td>
+                    )}
                     <td className="px-2 py-2">
                       <StatusBadge status={r.status} />
                     </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
+                    <td
+                      className="px-2 py-2 whitespace-nowrap"
+                      title={isAcc ? `VIN ${r.v.vin}` : undefined}
+                    >
                       <span className="text-slate-400">{r.v.id}</span>{" "}
                       {r.v.model}
+                      {isAcc && r.v.lookup.result !== "clear" && (
+                        <span className="ml-1 rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
+                          {LOOKUP_LABEL[r.v.lookup.result]}
+                        </span>
+                      )}
                       {r.v.registeredAt && (
                         <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800">
                           신규
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2 font-mono text-xs whitespace-nowrap">
-                      …{r.v.vin.slice(-8)}
-                    </td>
+                    {!isAcc && (
+                      <td className="px-2 py-2 font-mono text-xs whitespace-nowrap">
+                        …{r.v.vin.slice(-8)}
+                      </td>
+                    )}
                     <td className="px-2 py-2 whitespace-nowrap">
                       {r.v.purchase.counterpartyName}
                     </td>
                     <td className="px-2 py-2 text-right whitespace-nowrap">
                       {won(r.v.purchase.amount)}
                     </td>
+                    {!isAcc && (
+                      <td
+                        className={`px-2 py-2 whitespace-nowrap ${r.v.lookup.result === "clear" ? "text-slate-500" : "font-medium text-red-700"}`}
+                      >
+                        {LOOKUP_LABEL[r.v.lookup.result]}
+                      </td>
+                    )}
                     <td
-                      className={`px-2 py-2 whitespace-nowrap ${r.v.lookup.result === "clear" ? "text-slate-500" : "font-medium text-red-700"}`}
-                    >
-                      {LOOKUP_LABEL[r.v.lookup.result]}
-                    </td>
-                    <td
-                      className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" ? "text-red-700" : "text-slate-600"}`}
+                      className={`px-2 py-2 whitespace-nowrap ${r.v.stage ? "text-slate-400" : r.v.sale.saleType === "domesticTaxable" && !r.v.sale.domesticClaim ? "text-red-700" : "text-slate-600"}`}
                     >
                       {r.v.stage === "invoiceDraft"
-                        ? "인보이스 작성 대기"
+                        ? r.v.sale.domesticDraft ? "국내 판매 작성 중" : "인보이스 작성 대기"
                         : r.v.stage === "declarationWait"
                           ? "수출신고 대기"
-                          : SALE_TYPE_LABEL[r.v.sale.saleType]}
+                          : r.v.sale.domesticClaim
+                            ? r.v.sale.domesticClaim.confirmedAt ? "국내 매출 확정" : "국내 판매 검토 중"
+                            : SALE_TYPE_LABEL[r.v.sale.saleType]}
                     </td>
                     {isAcc ? (
                       <td className="px-2 py-2 text-xs whitespace-nowrap">
@@ -741,7 +808,11 @@ export default function VehicleWorkPage() {
                           : undefined
                       }
                     >
-                      <ShipNote r={r} today={today} hideLoad={!isAcc} />
+                      {isAcc ? (
+                        <div className="empty:hidden"><ShipNote r={r} today={today} /></div>
+                      ) : (
+                        <ShipNote r={r} today={today} hideLoad />
+                      )}
                       {r.rejected && (
                         <span className="mr-1 rounded bg-red-50 px-1.5 py-0.5 font-medium text-red-700 ring-1 ring-red-200">
                           ↩ 반려 · {r.rejected.what}
@@ -768,7 +839,7 @@ export default function VehicleWorkPage() {
         </div>
 
         {openRow && (
-          <VehicleDrawer
+          <VehicleDrawer key={openRow.v.id}
             row={openRow}
             onClose={() => setOpenId(null)}
             notify={setToast}

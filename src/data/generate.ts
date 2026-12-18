@@ -106,6 +106,11 @@ export function generate(): Vehicle[] {
 
     const v: Vehicle = {
       id,
+      // 시연용 기초 잔액. V-004는 매입 미지급, 매출 절반 입금 상태다.
+      settlement: {
+        paid: kind === "conditional" || i % 13 === 0 ? 0 : price,
+        received: domestic ? 0 : kind === "conditional" ? amountKrw / 2 : i % 5 === 0 ? 0 : amountKrw,
+      },
       vin: vin(),
       model: pick(MODELS),
       year: kind === "r5" ? 2026 : year,
@@ -122,6 +127,10 @@ export function generate(): Vehicle[] {
         amount: price,
         purchasedAt: "", // 아래에서 채움
         deductionMethod: cpType === "individual" ? "usedCarSpecial" : "general",
+        // 기본 현금 매입 예시는 이미 회계가 발행 불가 사유를 확인한 건이다.
+        invoiceReview: kind === "r2AlertC" ? {
+          reason: "매입처 발행 불가 회신 확인", requestedAt: "2026-12-16 10:00", confirmedAt: "2026-12-16 11:00",
+        } : undefined,
         taxInvoice: cpType === "individual" ? "none" : kind === "r2AlertC" ? "missing" : kind === "conditional" ? "pending" : "verified",
         documents,
       },
@@ -143,7 +152,7 @@ export function generate(): Vehicle[] {
     };
     v.exportDeclaration.vin = v.vin;
     v.purchase.documentVin = v.vin;
-    // 매입 → 말소 → 수출신고 수리 순서. 모두 12월이라 월합계 세금계산서 기한은 2027-01-10이다.
+    // 매입 → 말소 → 수출신고 수리 순서. 12월 매입분의 월합계 기한은 1월 10일이 일요일이므로 2027-01-11이다.
     v.purchase.purchasedAt = `2026-12-${String(acceptedDay - 4).padStart(2, "0")}`;
     v.sale.invoiceVin = v.vin;
     // 압류·저당·도난 차량은 말소할 수 없다. 나머지는 수리 3일 전에 수출 말소를 마쳤다.

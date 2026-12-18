@@ -1,11 +1,11 @@
 import { COUNTERPARTY_LABEL, PRIOR_PENDING_VAT } from "./checklist";
 import { CURRENT_TAX_PERIOD, LOAD_ALERT_DAYS, loadDeadlines, taxPeriodOf } from "./shipment";
 import { invoiceDueOf } from "./limit";
-import { evaluate, inputVat, zeroRateEvidence } from "./rules";
+import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unverifiedDocsOf, zeroRateEvidence } from "./rules";
 import type { Approval, ControlSettings, SettingsChange, TimelineEvent, Vehicle } from "./types";
 
-// ② 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
-//   2. 부가세가 새지 않나?        → 매입세액: 공제 대상 / 증빙 미수취 / 공제 제외
+// ③ 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
+//   2. 부가세가 새지 않나?        → 매입세액: 공제 대상 / 증빙 미매칭 / 공제 제외
 //   3. 매입·매출 짝이 맞나?       → 영세율 매출: 수출신고 근거 확인 / 근거 미확정
 //   4. 감사 때 설명할 수 있나?    → 예외 처리 내역 (누가·언제·무슨 근거로)
 // (1번 "나가면 안 되는 차가 나가지 않았나"는 선적 차단 규칙이 이미 답한다.)
@@ -16,8 +16,15 @@ export const PERIOD = { label: "2026년 2기 확정신고 (7~12월)", filingDue:
 // 감사에서 설명해야 하는 처리 = 사람이 규칙의 결과를 바꾸거나 예외를 허용한 기록
 export const EXCEPTION_ACTIONS = [
   "조건부 승인",
+  "발행 불가 요청",
+  "발행 불가 확인",
+  "발행 불가 반려",
+  "발행 예정 정정",
+  "제작일 확인",
+  "보완 확인",
   "선적일 입력",
   "세금계산서 매칭",
+  "정정본 조회",
   "매출 유형 수정",
   "국내 판매로 정정",
   "국내 매출 확인",
@@ -68,7 +75,7 @@ export interface CardLine {
 }
 export type CardKey = "deductible" | "pending" | "excluded" | "r2";
 
-// 금액 집계. ① 화면의 회계 필터와 ② 부가세 마감이 같은 차량 집합을 쓰도록 이 함수 하나로 계산한다.
+// 금액 집계. ① 화면의 회계 필터와 ③ 부가세 마감이 같은 차량 집합을 쓰도록 이 함수 하나로 계산한다.
 export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], settings: ControlSettings) {
   const approvalOf = new Map(approvals.map((a) => [a.vehicleId, a]));
   const byId = new Map(vehicles.map((v) => [v.id, v]));
@@ -87,6 +94,8 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
   // 매입세액 (질문 2)
   const deductible = bucket(); // 일반 공제: 세금계산서 매칭 완료
   const special = bucket(); // 중고차 특례(의제매입) 공제
+  const specialPending = bucket();
+  const reviewPending = bucket();
   const pending = bucket(); // 세금계산서 발행 대기
   const pendingShipped = bucket(); // 그중 조건부로 이미 나간 차량
   const nonDeductible: NonDeductible[] = []; // 공제 제외 (현재 증빙 기준)
@@ -99,7 +108,9 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
     const e = evaluate(v, settings, vehicles);
     const p = v.purchase;
 
-    if (v.stage) add(beforeInvoice, v.id, v.sale.amountKrw);
+    if (v.stage || (v.sale.domesticClaim?.exportDraft && !v.sale.domesticClaim.confirmedAt)) {
+      add(beforeInvoice, v.id, v.sale.amountKrw);
+    }
     else if (v.sale.domesticClaim?.confirmedAt) add(domestic, v.id, Math.round(v.sale.amountKrw / 10));
     else if (e.ship === "blocked") add(notShippable, v.id, v.sale.amountKrw);
     else if (v.sale.saleType === "zeroRateExport" && zeroRateEvidence(v).every((c) => c.ok)) {
@@ -114,7 +125,8 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
     const vat = inputVat(p.amount);
     const r5 = e.issues.find((i) => i.code === "R5");
     if (p.deductionMethod === "usedCarSpecial") {
-      if (r5) nonDeductible.push({ id: v.id, reason: "중고차 특례 제외 (제작 1년 미만 수출)", amount: r5.amount ?? 0 });
+      if (specialPendingReasons(v).length) add(specialPending, v.id, vat);
+      else if (r5) nonDeductible.push({ id: v.id, reason: "중고차 특례 제외 (제작 1년 미만 수출)", amount: r5.amount ?? 0 });
       else {
         add(special, v.id, vat);
         lines.deductible.push({ id: v.id, group: vendor(v), amount: vat, note: `특례 · ${p.counterpartyName} · ${p.amount.toLocaleString("ko-KR")}원 × 10/110` });
@@ -126,9 +138,10 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
       add(pending, v.id, vat);
       const shipped = approvalOf.get(v.id)?.type === "conditional";
       if (shipped) add(pendingShipped, v.id, vat);
-      lines.pending.push({ id: v.id, group: vendor(v), amount: vat, note: `수취 기한 ${invoiceDueOf(v)} · ${shipped ? "조건부로 나감 (한도 차감 중)" : "선적 전"}` });
+      lines.pending.push({ id: v.id, group: vendor(v), amount: vat, note: `${p.receivedInvoice ? "수취 자료 대조" : "수취 기한 " + invoiceDueOf(v)} · ${shipped ? "조건부 승인 (한도 차감 중)" : v.sale.domesticClaim ? "국내 판매" : "선적 전"}` });
     } else if (p.taxInvoice === "missing") {
-      nonDeductible.push({ id: v.id, reason: "일반 공제 대상인데 세금계산서 없음 (현금 매입)", amount: vat });
+      if (!p.invoiceReview?.confirmedAt) add(reviewPending, v.id, vat);
+      else nonDeductible.push({ id: v.id, reason: `세금계산서 없음 (${p.paymentMethod === "cash" ? "현금" : "계좌이체"} · 회계 확인)`, amount: vat });
     }
 
     const r2Issue = e.issues.find((i) => i.code === "R2");
@@ -147,7 +160,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
 
   return {
     sales: { shipped, shippedNext, shippedNoDate, approvedUnshipped, zeroRate, zeroRateUnsure, domestic, notShippable, beforeInvoice },
-    deductible, special, pending, pendingShipped, nonDeductible, r2, lines };
+    deductible, special, specialPending, reviewPending, pending, pendingShipped, nonDeductible, r2, lines };
 }
 
 export function vatClose(
@@ -172,7 +185,7 @@ export function vatClose(
       count: deductible.count + special.count,
       basis: `일반 ${deductible.amount.toLocaleString("ko-KR")}원 + 특례 ${special.amount.toLocaleString("ko-KR")}원`,
     },
-    { key: "pending", label: "증빙 미수취 매입세액", amount: pending.amount, count: pending.count, basis: "월합계 세금계산서 발행 대기" },
+    { key: "pending", label: "증빙 미매칭 매입세액", amount: pending.amount, count: pending.count, basis: "수취 대기 및 대조 미완료" },
     { key: "excluded", label: "공제 제외액", amount: nonDeductibleTotal, count: nonDeductible.length, basis: "현재 증빙 기준 (확정 손실 아님)" },
     { key: "r2", label: "매출 유형 검토액", amount: r2.amount, count: r2.count, basis: "열려 있는 매출 유형 충돌의 매출세액" },
   ];
@@ -182,14 +195,14 @@ export function vatClose(
   const waitingOnAccounting = vehicles
     .filter((v) => {
       const r = v.purchase.ownerReview;
-      return (r && !r.rejectedReason && !v.purchase.ownerConfirmed) || (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt);
+      return awaitingInvoiceReview(v) || unverifiedDocsOf(v).length > 0 || (r && !r.rejectedReason && !v.purchase.ownerConfirmed) || (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt);
     })
     .map((v) => v.id);
   const todos: CloseTodo[] = [
     {
       key: "invoice",
-      label: "매입 세금계산서 미수취",
-      hint: `월합계 발행 기한까지 홈택스 매칭. 안 오면 공제 제외로 바뀝니다.${pendingShipped.count ? ` (조건부로 나간 ${pendingShipped.count}대 포함)` : ""}`,
+      label: "매입 세금계산서 미매칭",
+      hint: `월합계 발행 기한까지 홈택스 매칭. 기한을 넘긴 차량은 조건부 승인을 보류합니다.${pendingShipped.count ? ` (조건부 승인 ${pendingShipped.count}대 포함)` : ""}`,
       ids: pending.ids,
     },
     {
@@ -213,10 +226,19 @@ export function vatClose(
     {
       key: "accounting",
       label: "회계 확인 대기",
-      hint: "영업이 요청한 명의 확인·국내 판매 정정. 회계가 처리합니다.",
+      hint: "명의·매입 서류·발행 불가 사유·국내 판매 정정을 확인합니다.",
       ids: waitingOnAccounting,
     },
   ];
+
+  // 같은 명의 검토 건을 마감 할 일로 두 번 세지 않는다.
+  const waiting = new Set(waitingOnAccounting);
+  const undecided = [...b.specialPending.ids, ...b.reviewPending.ids].filter((id) => !waiting.has(id));
+  if (undecided.length) todos.push({
+    key: "undecided", label: "매입세액 판정 대기",
+    hint: "차량에서 특례 증빙과 반려 사유를 확인하세요. 위 회계 확인 대기 건은 제외했습니다.",
+    ids: undecided,
+  });
 
   const exceptions: ExceptionRow[] = [
     ...timeline
@@ -227,7 +249,7 @@ export function vatClose(
 
   return {
     sales: b.sales,
-    purchase: { deductible, special, pending, pendingShipped, priorPending: PRIOR_PENDING_VAT, nonDeductible, nonDeductibleTotal },
+    purchase: { deductible, special, specialPending: b.specialPending, reviewPending: b.reviewPending, pending, pendingShipped, priorPending: PRIOR_PENDING_VAT, nonDeductible, nonDeductibleTotal },
     cards,
     lines: b.lines,
     todos,

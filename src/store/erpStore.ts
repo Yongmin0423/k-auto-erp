@@ -2,7 +2,10 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { exceptionSamples, resolveSample as resolveSampleIn, SAMPLE_CASES, SAMPLE_IDS } from "@/data/exceptions";
 import { generate, RATE } from "@/data/generate";
-import { mockDeclaration, mockLookup } from "@/data/mockIntake";
+import { balances, type PaymentKind } from "@/domain/settlement";
+import { compareInvoice } from "@/domain/invoiceMatch";
+import { mockInvoice } from "@/data/mockInvoice";
+import { mockDeclaration, mockDocumentCheck, mockLookup } from "@/data/mockIntake";
 import { mockBlList } from "@/data/mockShipment";
 import { loadDeadlineOf, taxPeriodOf } from "@/domain/shipment";
 import { canConfirmPurchase, invoiceProblems, missingPurchaseFields, nextVehicleId, vehicleFromPurchase, vinProblem, type InvoiceDraft, type PurchaseForm } from "@/domain/intake";
@@ -10,7 +13,7 @@ import { COUNTERPARTY_LABEL, DEFAULT_SETTINGS, OWNERSHIP_DOCS } from "@/domain/c
 import { addDays as shiftDate, addHoursStamp, nowStamp, won } from "@/domain/format";
 import { checkRequest, invoiceDueOf, limitUsage } from "@/domain/limit";
 import { exclusionSummary, planApproval } from "@/domain/approval";
-import { evaluate, inputVat, zeroRateEvidence } from "@/domain/rules";
+import { awaitingInvoiceReview, evaluate, inputVat, needsManufactureDate, zeroRateEvidence } from "@/domain/rules";
 import type { Approval, ControlSettings, CounterpartyType, SettingsChange, TimelineEvent, Vehicle } from "@/domain/types";
 
 // 과제의 두 인물(영업 총괄, 회계 팀장)에 맞춰 역할은 둘이다. 차량 매입은 영업팀이 한다.
@@ -30,6 +33,7 @@ export interface ActionResult {
 }
 
 interface ErpState {
+  resetCount: number;
   role: Role;
   today: string;
   vehicles: Vehicle[];
@@ -46,16 +50,20 @@ interface ErpState {
 
   relookup: (id: string) => Promise<void>;
   fixSaleType: (id: string) => ActionResult;
-  claimDomestic: (id: string, reason: string) => void;
-  confirmDomestic: (id: string) => void;
-  rejectDomestic: (id: string, reason: string) => void;
+  claimDomestic: (id: string, reason: string, draft?: InvoiceDraft) => ActionResult;
+  confirmDomestic: (id: string) => ActionResult;
+  rejectDomestic: (id: string, reason: string) => ActionResult;
   requestOwnerReview: (id: string, plannedShipDate: string) => ActionResult;
   confirmOwner: (id: string) => ActionResult;
   rejectOwner: (id: string, reason: string) => void;
   approve: (ids: string[], conditional?: { reason: string }) => ActionResult;
   uploadDoc: (id: string, docName: string) => void;
   verifyDoc: (id: string, docName: string) => void;
-  matchInvoice: (id: string) => void;
+  recordPayment: (id: string, kind: PaymentKind, amount: number) => ActionResult;
+  receiveInvoices: (ids: string[], corrected?: boolean) => ActionResult;
+  matchInvoices: (ids: string[]) => ActionResult;
+  setManufacturedAt: (id: string, date: string) => ActionResult;
+  reviewInvoice: (id: string, action: "confirm" | "reject" | "request" | "pending", reason?: string) => ActionResult;
   updateSettings: (patch: Partial<ControlSettings>) => void;
   registerPurchase: (form: PurchaseForm, retried: boolean) => ActionResult & { id?: string };
   saveInvoice: (id: string, draft: InvoiceDraft, confirm: boolean) => ActionResult;
@@ -101,17 +109,19 @@ export const useErpStore = create<ErpState>()(
 
       return {
         ...fresh(),
+        resetCount: 0,
 
         setRole: (role) => set({ role }),
         addDays: (n) => set((s) => ({ today: shiftDate(s.today, n) })),
         setToday: (today) => set({ today }),
-        reset: () => set(fresh()),
+        reset: () => set((s) => ({ ...fresh(), resetCount: s.resetCount + 1 })),
 
         // 조회 결과는 Mock: 0.8초 뒤 '이상 없음'으로 돌아온다.
         relookup: async (id) => {
           set((s) => ({ lookingUp: [...s.lookingUp, id] }));
           await new Promise((r) => setTimeout(r, 800));
-          const before = get().vehicles.find((v) => v.id === id)!;
+          const before = get().vehicles.find((v) => v.id === id);
+          if (!before || !get().lookingUp.includes(id)) return;
           const result = before.lookup.result === "timeout" ? "clear" : before.lookup.result;
           patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today) } }));
           set((s) => ({ lookingUp: s.lookingUp.filter((x) => x !== id) }));
@@ -121,6 +131,9 @@ export const useErpStore = create<ErpState>()(
         // 영세율로 바꾸려면 수출신고가 뒷받침해야 한다. 근거가 없으면 영업이 0%로 바꿀 수 없다.
         fixSaleType: (id) => {
           const v = get().vehicles.find((x) => x.id === id)!;
+          if (get().role !== "sales" || v.stage || v.sale.domesticClaim) {
+            return { ok: false, message: "현재 단계에서는 영세율로 변경할 수 없습니다." };
+          }
           const checks = zeroRateEvidence(v);
           const failed = checks.filter((c) => !c.ok);
           if (failed.length) return { ok: false, message: `영세율 근거가 부족합니다: ${failed.map((c) => c.label).join(", ")}` };
@@ -133,30 +146,76 @@ export const useErpStore = create<ErpState>()(
           return { ok: true, message: "수출신고 근거를 확인하고 '영세율 수출'로 고쳤습니다." };
         },
 
-        claimDomestic: (id, reason) => {
-          patchVehicle(id, (x) => {
-            x.sale.domesticClaim = { at: nowStamp(get().today), reason };
-            x.sale.domesticRejected = undefined;
-            return x;
-          });
-          log("국내 판매로 정정", id, `사유: ${reason} · 회계 확인으로 넘어감`);
+        claimDomestic: (id, reason, draft) => {
+          const { role, vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
+          if (!v || role !== "sales" || v.sale.domesticClaim || !reason.trim()) {
+            return { ok: false, message: "영업에서 정정 사유와 현재 검토 상태를 확인하세요." };
+          }
+          const at = nowStamp(today);
+          const claim = { at, reason: reason.trim() };
+          if (draft) {
+            const domestic = draft.domesticDraft;
+            if (v.stage !== "invoiceDraft" || !domestic) return { ok: false, message: "국내 판매 초안을 확인하세요." };
+            const problems = invoiceProblems(v, draft);
+            if (problems.length) return { ok: false, message: problems.map((p) => p.cause).join(" / ") };
+            const { buyer, buyerCountry, amountUsd, invoiceVin } = draft;
+            patchVehicle(id, (x) => {
+              x.stage = undefined;
+              x.sale = {
+                buyer: domestic.buyer.trim(), buyerCountry: "대한민국", amountKrw: domestic.amountKrw,
+                amountUsd: 0, invoiceVin, saleType: "domesticTaxable",
+                domesticClaim: { ...claim, exportDraft: { buyer, buyerCountry, amountUsd } },
+              };
+              return x;
+            });
+          } else {
+            if (v.stage || v.sale.saleType !== "domesticTaxable") return { ok: false, message: "매출 유형을 확인하세요." };
+            patchVehicle(id, (x) => {
+              x.sale.domesticClaim = claim;
+              x.sale.domesticRejected = undefined;
+              return x;
+            });
+          }
+          const detail = draft?.domesticDraft;
+          const sale = detail ? `${detail.buyer.trim()} · 공급가액 ${won(detail.amountKrw)} · ` : "";
+          log("국내 판매로 정정", id, `${sale}사유: ${claim.reason} · 회계 확인 요청`);
+          return { ok: true, message: "국내 판매로 회계 확인을 요청했습니다. 수출 선적은 보류됩니다." };
         },
 
         confirmDomestic: (id) => {
+          const { role, vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
+          const claim = v?.sale.domesticClaim;
+          if (role !== "accounting" || !v || !claim || claim.confirmedAt) {
+            return { ok: false, message: "회계 확인 대기 중인 거래만 처리할 수 있습니다." };
+          }
           patchVehicle(id, (x) => {
-            if (x.sale.domesticClaim) x.sale.domesticClaim.confirmedAt = nowStamp(get().today);
+            x.sale.domesticClaim = { ...claim, confirmedAt: nowStamp(today) };
             return x;
           });
-          log("국내 매출 확인", id, "수출 선적 목록에서 제외 · 세금계산서 발행 대상");
+          log("국내 매출 확인", id, `수출 대상 제외 · 매출세액 ${won(Math.round(v.sale.amountKrw / 10))} · ${claim.reason}`);
+          return { ok: true, message: "국내 매출로 확인했습니다. 수출 선적 대상에서 제외합니다." };
         },
 
         rejectDomestic: (id, reason) => {
+          const { role, vehicles, today } = get();
+          const claim = vehicles.find((x) => x.id === id)?.sale.domesticClaim;
+          if (role !== "accounting" || !claim || claim.confirmedAt || !reason.trim()) {
+            return { ok: false, message: "회계 확인 대기 상태와 반려 사유를 확인하세요." };
+          }
           patchVehicle(id, (x) => {
+            if (claim.exportDraft) {
+              x.stage = "invoiceDraft";
+              const { buyer, amountKrw } = x.sale;
+              x.sale = { ...x.sale, ...claim.exportDraft, domesticDraft: { buyer, amountKrw } };
+            }
             x.sale.domesticClaim = undefined;
-            x.sale.domesticRejected = { at: nowStamp(get().today), reason };
+            x.sale.domesticRejected = { at: nowStamp(today), reason: reason.trim() };
             return x;
           });
-          log("국내 판매 정정 반려", id, `${reason} · 영업 차례로 돌아감`);
+          log("국내 판매 정정 반려", id, `${reason.trim()} · 영업 차례로 돌아감`);
+          return { ok: true, message: "반려했습니다. 사유와 함께 영업 차례로 돌아갑니다." };
         },
 
         // 체크리스트 서류가 모두 올라와야 회계에 요청할 수 있다. 회계는 완성된 건만 받는다.
@@ -202,6 +261,7 @@ export const useErpStore = create<ErpState>()(
         // 최종 승인 단계의 재검사: 누르는 순간 목록과 같은 규칙으로 다시 평가해 승인 가능/조건부만 승인한다.
         approve: (ids, conditional) => {
           const { vehicles, approvals, settings, today, role, lookingUp } = get();
+          if (role !== "sales") return { ok: false, message: "선적 승인은 영업만 가능합니다." };
           const plan = planApproval(ids, vehicles, approvals, settings, { lookingUp, today });
           const { normal, excluded, already } = plan;
           const cond = plan.conditional;
@@ -214,7 +274,7 @@ export const useErpStore = create<ErpState>()(
             };
           }
 
-          if (cond.length && !conditional) {
+          if (cond.length && !conditional?.reason.trim()) {
             return { ok: false, message: "조건부 후보가 포함되어 있습니다. 사유를 입력해 주세요." };
           }
           if (cond.length) {
@@ -265,28 +325,117 @@ export const useErpStore = create<ErpState>()(
         },
 
         verifyDoc: (id, docName) => {
-          const before = limitUsage(get().vehicles, get().approvals, get().settings).available;
+          const doc = get().vehicles.find((v) => v.id === id)?.purchase.documents.find((d) => d.name === docName);
+          if (get().role !== "accounting" || doc?.status !== "uploaded") return;
           patchVehicle(id, (v) => {
             v.purchase.documents = v.purchase.documents.map((d) => (d.name === docName ? { ...d, status: "verified" } : d));
             return v;
           });
-          const after = limitUsage(get().vehicles, get().approvals, get().settings).available;
-          log("보완 확인", id, after > before ? `${docName} 확인 · 한도 ${won(after - before)} 복구 → 잔여 ${won(after)}` : `${docName} 확인`);
+          log("보완 확인", id, `${docName} 확인`);
         },
 
-        // 홈택스에 매입 세금계산서가 들어와 매칭됨 (Mock). 조건부로 나간 차량이면 한도가 돌아온다.
-        matchInvoice: (id) => {
-          const before = limitUsage(get().vehicles, get().approvals, get().settings).available;
-          patchVehicle(id, (v) => {
-            v.purchase.taxInvoice = "verified";
-            return v;
+        setManufacturedAt: (id, date) => {
+          const v = get().vehicles.find((x) => x.id === id);
+          if (!v || get().role !== "accounting" || !needsManufactureDate(v) ||
+              !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+              new Date(date).toISOString().slice(0, 10) !== date || date > v.purchase.purchasedAt) {
+            return { ok: false, message: "등록증의 제작일을 매입일 이전 또는 당일로 입력하세요." };
+          }
+          patchVehicle(id, (x) => ({ ...x, manufacturedAt: date }));
+          log("제작일 확인", id, `등록증 기준 ${date}`);
+          return { ok: true, message: "제작일을 반영해 특례 여부를 다시 판정했습니다." };
+        },
+
+        reviewInvoice: (id, action, reason = "") => {
+          const { role, vehicles, today } = get();
+          const v = vehicles.find((x) => x.id === id);
+          const accounting = action === "confirm" || action === "reject";
+          if (!v || v.purchase.taxInvoice !== "missing" || v.purchase.invoiceReview?.confirmedAt ||
+              role !== (accounting ? "accounting" : "sales") || accounting !== awaitingInvoiceReview(v)) {
+            return { ok: false, message: "현재 역할과 검토 상태를 확인하세요." };
+          }
+          const at = nowStamp(today);
+          const detail = reason.trim();
+          if ((action === "reject" || action === "request") && !detail) return { ok: false, message: "사유를 입력하세요." };
+          patchVehicle(id, (x) => {
+            const p = x.purchase;
+            if (action === "pending") {
+              p.taxInvoice = "pending";
+              p.invoiceReview = undefined;
+            } else if (action === "request") p.invoiceReview = { reason: detail, requestedAt: at };
+            else if (action === "reject") p.invoiceReview!.rejection = { reason: detail, at };
+            else p.invoiceReview!.confirmedAt = at;
+            return x;
           });
-          const after = limitUsage(get().vehicles, get().approvals, get().settings).available;
-          log(
-            "세금계산서 매칭",
-            id,
-            after > before ? `홈택스 매입 세금계산서 확인 · 한도 ${won(after - before)} 복구 → 잔여 ${won(after)}` : "홈택스 매입 세금계산서 확인",
-          );
+          const label = { confirm: "발행 불가 확인", reject: "발행 불가 반려", request: "발행 불가 요청", pending: "발행 예정 정정" }[action];
+          log(label, id, detail || v.purchase.invoiceReview?.reason);
+          return { ok: true, message: `${label} 완료 · 선적과 공제 여부를 다시 판정했습니다.` };
+        },
+
+        recordPayment: (id, kind, amount) => {
+          const { role, vehicles } = get();
+          const v = vehicles.find((x) => x.id === id);
+          if (role !== "accounting" || !v || v.sample) return { ok: false, message: "회계만 거래 대금을 기록할 수 있습니다." };
+          const b = balances(v);
+          const left = kind === "paid" ? b.payable : b.receivable;
+          if (left === null) return { ok: false, message: "매출을 먼저 확정하세요." };
+          if (!Number.isSafeInteger(amount) || amount <= 0 || amount > left) {
+            return { ok: false, message: `잔액 ${won(left)} 이내의 금액을 원 단위로 입력하세요.` };
+          }
+          patchVehicle(id, (x) => {
+            x.settlement = { paid: b.paid, received: b.received, [kind]: b[kind] + amount };
+            return x;
+          });
+          const action = kind === "paid" ? "매입 지급" : "매출 입금";
+          const detail = `${won(amount)} · 잔액 ${won(left - amount)}`;
+          log(action, id, detail);
+          return { ok: true, message: `${id} ${action} 기록 · ${detail}` };
+        },
+
+        // 수취 자료만 저장한다. 대조 후 매칭을 확정하기 전에는 한도를 돌려주지 않는다.
+        receiveInvoices: (ids, corrected = false) => {
+          const { role, vehicles } = get();
+          if (role !== "accounting") return { ok: false, message: "회계만 수취 자료를 조회할 수 있습니다." };
+          const targets = new Set(ids);
+          let count = 0;
+          const next = vehicles.map((v) => {
+            const p = v.purchase;
+            if (v.sample || !targets.has(v.id) || p.taxInvoice !== "pending") return v;
+            if (corrected ? p.receivedInvoice?.number !== "MOCK-V-007" : !!p.receivedInvoice) return v;
+            count++;
+            return { ...v, purchase: { ...p, receivedInvoice: mockInvoice(v, corrected) } };
+          });
+          if (!count) return { ok: false, message: "새로 받을 자료가 없습니다." };
+          set({ vehicles: next });
+          if (corrected) log("정정본 조회", "V-007", "모의 수취 자료의 세액 정정");
+          return { ok: true, message: `모의 수취 자료 ${count}건을 대조했습니다. 일치 건만 매칭할 수 있습니다.` };
+        },
+
+        // 개별·일괄 모두 저장 직전 동일한 조건을 검사한다. 보류 건은 그대로 둔다.
+        matchInvoices: (ids) => {
+          const { vehicles, role, approvals, settings, today, timeline } = get();
+          if (role !== "accounting") return { ok: false, message: "회계만 매칭할 수 있습니다." };
+          const targets = new Set(ids);
+          const reserved = new Map(approvals.filter(a => a.type === "conditional").map(a => [a.vehicleId, a.amount]));
+          const events: TimelineEvent[] = [];
+          const at = nowStamp(today);
+          const next = vehicles.map((v): Vehicle => {
+            const line = v.purchase.receivedInvoice;
+            if (v.sample || !targets.has(v.id) || !line || compareInvoice(v, line, vehicles).errors.length) return v;
+            const restored = reserved.get(v.id);
+            const detail = `${line.number} · ${line.supplier} ${line.month} · 세액 ${won(line.vat)}` +
+              (restored ? ` · 한도 ${won(restored)} 복구` : "");
+            events.push({ id: timeline.length + events.length + 1, vehicleId: v.id, role: ROLE_LABEL[role],
+              at, action: "세금계산서 매칭", detail });
+            return { ...v, purchase: { ...v.purchase, taxInvoice: "verified", invoiceNumber: line.number, receivedInvoice: undefined } };
+          });
+          if (!events.length) return { ok: false, message: "수취 자료와 매입 내역이 일치하는 미매칭 건이 없습니다." };
+          const before = limitUsage(vehicles, approvals, settings).available;
+          const after = limitUsage(next, approvals, settings).available;
+          set({ vehicles: next, timeline: [...events.reverse(), ...timeline] });
+          return { ok: true, message: `${events.length}건 매칭 완료` +
+            (targets.size > events.length ? ` · ${targets.size - events.length}건 제외` : "") +
+            (after > before ? ` · 한도 ${won(after - before)} 복구 → 잔여 ${won(after)}` : "") };
         },
 
         // 매입 확정: 입력 화면과 같은 검사(필수 칸, VIN 형식·중복, 모의 조회)를 다시 거친 뒤 차량을 만든다.
@@ -301,7 +450,10 @@ export const useErpStore = create<ErpState>()(
           if (!gate.ok) return { ok: false, message: gate.reason! };
           const id = nextVehicleId(vehicles);
           const v = vehicleFromPurchase(form, id, lookup, nowStamp(today));
+          mockDocumentCheck(v);
           set((s) => ({ vehicles: [...s.vehicles, v] }));
+          if (v.purchase.invoiceReview) log("발행 불가 요청", id, v.purchase.invoiceReview.reason);
+          if (v.purchase.documents.some((d) => d.status === "verified")) log("모의 서류 대조", id, "첨부 원본 VIN 일치");
           const lacking = v.purchase.documents.filter((d) => d.status === "missing").map((d) => d.name);
           log(
             "매입 확정",
@@ -314,10 +466,16 @@ export const useErpStore = create<ErpState>()(
 
         // 인보이스 초안은 미완성이어도 저장한다. 확정은 VIN·매출 유형 충돌이 없고 필수 칸이 찼을 때만.
         saveInvoice: (id, draft, confirm) => {
-          const v = get().vehicles.find((x) => x.id === id)!;
+          const v = get().vehicles.find((x) => x.id === id);
+          if (get().role !== "sales" || v?.stage !== "invoiceDraft" || v.sale.domesticClaim) {
+            return { ok: false, message: "영업에서 작성 중인 초안만 변경할 수 있습니다." };
+          }
+          if (confirm && (draft.saleType === "domesticTaxable" || draft.domesticDraft)) return { ok: false, message: "국내 판매는 회계 확인을 요청하세요." };
           const problems = invoiceProblems(v, draft);
           patchVehicle(id, (x) => {
-            x.sale = { ...x.sale, ...draft, amountKrw: Math.round(draft.amountUsd * RATE) };
+            x.sale = { ...x.sale, ...draft, domesticDraft: draft.domesticDraft,
+              amountKrw: draft.domesticDraft?.amountKrw ?? Math.round(draft.amountUsd * RATE) };
+            if (confirm && !problems.length) x.sale.domesticRejected = undefined;
             return x;
           });
           if (!confirm) {
@@ -334,7 +492,11 @@ export const useErpStore = create<ErpState>()(
 
         // 관세사 수출신고 결과(모의)를 붙이고, 기존 규칙으로 신고서와 인보이스를 대조한다.
         loadDeclaration: (id) => {
-          const { today } = get();
+          const { today, role } = get();
+          const source = get().vehicles.find((x) => x.id === id);
+          if (role !== "sales" || source?.stage !== "declarationWait" || source.sale.saleType !== "zeroRateExport") {
+            return { ok: false, message: "확정된 수출 인보이스만 수출신고 결과를 받을 수 있습니다." };
+          }
           patchVehicle(id, (x) => ({ ...x, ...mockDeclaration(x, today), stage: undefined }));
           const { vehicles, settings } = get();
           const v = vehicles.find((x) => x.id === id)!;
@@ -431,12 +593,25 @@ export const useErpStore = create<ErpState>()(
     },
     {
       name: "k-auto-erp",
-      version: 7,
-      // 구조가 바뀐 이전 저장본은 시연 초기 상태로 되돌린다.
-      migrate: () => fresh() as unknown as ErpState,
+      version: 9,
+      migrate: (stored, version) => {
+        if (version !== 7 && version !== 8) return fresh() as unknown as ErpState;
+        // 과거 신규 등록분의 연식 기반 임시 제작일만 지우고 사용자의 작업은 보존한다.
+        const previous = stored as ErpState;
+        const seeds = new Map(generate().map((v) => [v.id, v]));
+        for (const v of previous.vehicles) {
+          const seed = seeds.get(v.id);
+          v.settlement ??= seed?.settlement;
+          if (version !== 7) continue;
+          if (v.registeredAt) v.manufacturedAt = "";
+          if (seed?.purchase.invoiceReview && v.purchase.taxInvoice === "missing") v.purchase.invoiceReview = seed.purchase.invoiceReview;
+        }
+        return previous;
+      },
       // 재조회 중 표시는 저장하지 않는다.
       partialize: (s) => {
-        const { lookingUp, ...rest } = s;
+        const { lookingUp, resetCount, ...rest } = s;
+        void resetCount;
         void lookingUp;
         return rest;
       },
