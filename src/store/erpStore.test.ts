@@ -6,6 +6,7 @@ import { BASE_DOCS, OWNERSHIP_DOCS, ownerRequestBlock, ownershipChecklist } from
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { can, deniedMessage, PERMISSIONS, type Action, type Role } from "@/domain/permissions";
 import { limitUsage } from "@/domain/limit";
+import { matrixTotals, unbalanceMatrix } from "@/domain/matrix";
 import { balances, paymentHold } from "@/domain/settlement";
 import { evaluate } from "@/domain/rules";
 import { vatClose } from "@/domain/vatClose";
@@ -169,6 +170,33 @@ const domesticDraft = {
   invoiceVin: form.vin, saleType: "domesticTaxable" as const, buyer: "", buyerCountry: "", amountUsd: 0,
   domesticDraft: { buyer: "새봄모터스", amountKrw: 24_000_000 },
 };
+
+test("신규 매입은 초안과 수출신고 대기를 거쳐 신고 결과가 들어오면 영세율 열로 이동한다", () => {
+  const id = state().registerPurchase({ ...form, taxInvoice: "missing", missingReason: "발급 불가 회신" }, false).id!;
+  const cells = () => unbalanceMatrix(state().vehicles, state().settings);
+  const cell = () => cells().find(c => c.items.some(it => it.v.id === id));
+  expect(cell()).toMatchObject({ row: "missing", col: "unconfirmed", tone: "unconfirmed" });
+  expect(matrixTotals(cells())).toMatchObject({ vehicles: 201, unconfirmed: 1, conflictVehicles: 12, saleAmount: 21_060_000 });
+  expect(state().saveInvoice(id, domesticDraft, false).ok).toBe(true);
+  expect(cell()?.col).toBe("unconfirmed");
+  expect(state().saveInvoice(id, {
+    buyer: "Al Noor Trading", buyerCountry: "UAE", invoiceVin: form.vin, amountUsd: 18000, saleType: "zeroRateExport",
+  }, true).ok).toBe(true);
+  expect(cell()?.col).toBe("unconfirmed");
+  expect(state().loadDeclaration(id).ok).toBe(true);
+  expect(cell()).toMatchObject({ row: "missing", col: "zeroRateExport", tone: "watch" });
+});
+
+test("신규 국내 판매는 회계 확인 전까지 매출 미확정이며 정정 충돌로 잡히지 않는다", () => {
+  const id = state().registerPurchase(form, false).id!;
+  expect(state().claimDomestic(id, "국내 계약", domesticDraft).ok).toBe(true);
+  const cells = () => unbalanceMatrix(state().vehicles, state().settings);
+  expect(matrixTotals(cells())).toMatchObject({ unconfirmed: 1, conflictVehicles: 12, saleAmount: 21_060_000 });
+  state().setRole("accounting");
+  expect(state().confirmDomestic(id).ok).toBe(true);
+  expect(cells().find(c => c.items.some(it => it.v.id === id))?.col).toBe("domesticTaxable");
+  expect(matrixTotals(cells())).toMatchObject({ unconfirmed: 0, conflictVehicles: 12, saleAmount: 21_060_000 });
+});
 
 test("신규 국내 판매는 원화와 매수인·VIN·사유를 검증하고 회계 확인 전까지 매출과 수출을 보류한다", () => {
   const id = state().registerPurchase(form, false).id!;

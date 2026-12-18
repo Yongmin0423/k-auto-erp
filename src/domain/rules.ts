@@ -46,7 +46,7 @@ function hardGate(v: Vehicle, all: Vehicle[]): Issue[] {
       title: `${label} 미해소`,
       cause: `${label}이 남아 있어 수출 말소등록을 할 수 없습니다.`,
       restricted: `선적 승인과 매입 대금 지급이 잠겼습니다. ${HARD_GATE_TEXT}`,
-      fix: `${label} 해제 서류를 올리면 다시 조회합니다.`,
+      fix: `${label} 해제 서류와 정상 조회 결과가 필요합니다. 시연에서는 차단을 유지합니다.`,
       owner: "sales",
       evidence: [...ev, `결과: ${label} 1건`, "압류·저당이 있으면 말소등록 불가 → 수출 불가"],
     });
@@ -337,7 +337,7 @@ function pendingInvoice(v: Vehicle, settings: ControlSettings): Issue[] {
   const who = `${p.counterpartyName}(${COUNTERPARTY_LABEL[p.counterpartyType]})`;
   const evidence = [
     `매입세액 = ${won(p.amount)} × 10/110 = ${won(vat)}`,
-    "세금계산서가 끝내 오지 않으면 공제받지 못해 잃는 돈이 이 금액입니다 · 부가가치세법 제39조",
+    "조건부 승인 시 매칭 전까지 이 매입세액만큼 한도를 사용합니다. 실제 공제 여부는 별도 검토합니다 · 부가가치세법 제39조",
     "월합계 발급 기한은 공급일 기준 다음 달 10일이며 주말·공휴일이면 다음 영업일입니다. (부가가치세법 제34조 제3항)",
     `수취 기한 ${invoiceDueDate(p.purchasedAt)} (공급일 = 매입일 ${p.purchasedAt} 기준)`,
   ];
@@ -459,6 +459,14 @@ export function zeroRateEvidence(v: Vehicle) {
     { label: "신고서 VIN = 인보이스 VIN", ok: !!d.vin && d.vin === v.sale.invoiceVin, detail: `${fullVin(d.vin)} / ${fullVin(v.sale.invoiceVin)}` },
     { label: "신고서 바이어 = 계약 바이어", ok: d.buyer === v.sale.buyer, detail: `${d.buyer} / ${v.sale.buyer}` },
   ];
+}
+
+// 매출 초안의 기본 유형은 입력용이다. 매트릭스와 부가세 마감에서 같은 기준으로 따로 집계한다.
+export function unconfirmedSaleReason(v: Vehicle) {
+  if (v.stage === "invoiceDraft") return v.sale.domesticDraft ? "국내 판매 작성 중" : "인보이스 작성 대기";
+  if (v.stage === "declarationWait") return "수출신고 대기";
+  const claim = v.sale.domesticClaim;
+  if (claim?.exportDraft && !claim.confirmedAt) return "국내 판매 검토 중";
 }
 
 // 새로 매입 등록한 차량의 진행 단계. 인보이스·수출신고가 없으면 선적 승인과 매출 집계에서 뺀다.

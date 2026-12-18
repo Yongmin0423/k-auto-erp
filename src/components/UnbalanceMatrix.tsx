@@ -13,15 +13,14 @@ import {
   unbalanceMatrix,
   type CellTone,
   type MatrixCell,
-  type PurchaseEvidence,
 } from "@/domain/matrix";
-import type { SaleType } from "@/domain/types";
 import { useErpStore } from "@/store/erpStore";
 
 const TONE: Record<CellTone, { label: string; cls: string; active: string }> = {
   ok: { label: "✅ 짝이 맞음", cls: "border-emerald-200 bg-emerald-50/50", active: "ring-emerald-500" },
   watch: { label: "🟠 공제 보류·제외", cls: "border-amber-200 bg-amber-50/60", active: "ring-amber-500" },
   conflict: { label: "🔴 매입·매출 어긋남", cls: "border-red-200 bg-red-50/60", active: "ring-red-500" },
+  unconfirmed: { label: "대조 대기", cls: "border-slate-300 bg-slate-50", active: "ring-slate-500" },
 };
 
 // 신고·통제 › 매입·매출 대조. 매입 증빙(행) × 매출 유형(열)으로 200대를 나눠 어느 조합에 몇 대, 얼마가 걸렸는지 본다.
@@ -35,9 +34,9 @@ export function UnbalanceMatrix() {
     [vehicles, settings, rows],
   );
   const totals = matrixTotals(cells);
-  const firstConflict = cells.find((c) => c.tone === "conflict") ?? cells[0];
-  const [picked, setPicked] = useState<{ row: PurchaseEvidence; col: SaleType } | null>(null);
-  const sel = cells.find((c) => c.row === (picked ?? firstConflict).row && c.col === (picked ?? firstConflict).col)!;
+  const [picked, setPicked] = useState<Pick<MatrixCell, "row" | "col"> | null>(null);
+  const sel = cells.find((c) => c.items.length && c.row === picked?.row && c.col === picked.col)
+    ?? cells.find((c) => c.tone === "conflict") ?? cells.find((c) => c.items.length) ?? cells[0];
   const [openId, setOpenId] = useState<string | null>(null);
   const openRow = rows.find((r) => r.v.id === openId);
   const [toast, setToast] = useState("");
@@ -53,22 +52,23 @@ export function UnbalanceMatrix() {
       <div className="rounded-lg border border-slate-200 bg-white p-4">
         <h2 className="text-lg font-semibold">매입·매출 대조</h2>
         <p className="mt-1 text-sm text-slate-600">
-          차량마다 <b>매입 증빙</b>과 <b>매출 유형</b>이 짝이 맞는지 봅니다. 칸을 누르면 그 칸의 차량이 아래에 나옵니다.
-          매출 쪽 금액(영업이 정정)과 매입 쪽 금액(회계가 공제 판단)은 고칠 사람이 달라서 합치지 않습니다.
+          <b>매입 증빙</b>과 <b>매출 유형</b>을 대조합니다. 칸을 누르면 아래 목록에서 결제 수단과 담당자를 확인할 수 있습니다.
+          매출 미확정 차량은 매입세액만 집계합니다.
         </p>
         <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-          <Stat label="대조한 차량" value={`${totals.vehicles}대`} />
+          <Stat label={`전체 ${totals.vehicles}대 · 매출 미확정 ${totals.unconfirmed}대`} value={`대조 ${totals.vehicles - totals.unconfirmed}대`} />
           <Stat label="매입·매출 어긋남" value={`${totals.conflictVehicles}대`} tone="red" />
-          <Stat label="어긋남에 걸린 매출세액 (영업 정정)" value={won(totals.saleAmount)} tone="red" />
-          <Stat label="공제 보류·제외 매입세액 (회계)" value={won(totals.purchaseAmount)} tone="amber" />
+          <Stat label="매출 유형 충돌·국내 정정 검토액" value={won(totals.saleAmount)} tone="red" />
+          <Stat label="매입세액 · 증빙 미매칭, 발급 불가 검토 및 공제 제외" value={won(totals.purchaseAmount)} tone="amber" />
         </dl>
+        <p className="mt-2 text-xs text-slate-600">도난 차량 공제 보류액과 중고차 특례 판정 대기액은 부가세 마감에서 별도로 집계합니다.</p>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-        <table className="w-full min-w-[440px] table-fixed text-sm">
+        <table className="w-full min-w-[620px] table-fixed text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-left">
-              <th className="w-[30%] max-w-[200px] px-4 py-2 font-medium text-slate-600">매입 증빙 ＼ 매출 유형</th>
+              <th className="w-[23%] px-4 py-2 font-medium text-slate-600">매입 증빙 ＼ 매출 유형</th>
               {SALE_COLUMNS.map((c) => (
                 <th key={c.key} className="px-4 py-2 font-medium text-slate-600">{c.label}</th>
               ))}
@@ -184,7 +184,7 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
             </tr>
           </thead>
           <tbody>
-            {items.map(({ v, sale, purchase, domesticConfirmed, stolenHold }) => (
+            {items.map(({ v, sale, purchase, domesticConfirmed, stolenHold, unconfirmedReason }) => (
               <tr
                 key={v.id}
                 onClick={() => onOpen(v.id)}
@@ -199,7 +199,8 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
                     <span className="text-slate-500">매입</span> {v.purchase.counterpartyName}({COUNTERPARTY_LABEL[v.purchase.counterpartyType]}) · {won(v.purchase.amount)} · {v.purchase.paymentMethod === "cash" ? "현금" : "계좌이체"}
                   </div>
                   <div>
-                    <span className="text-slate-500">매출</span> {v.sale.buyer}({v.sale.buyerCountry}) · {won(v.sale.amountKrw)}
+                    <span className="text-slate-500">매출</span>{" "}
+                    {unconfirmedReason ?? `${v.sale.buyer}(${v.sale.buyerCountry}) · ${won(v.sale.amountKrw)}`}
                   </div>
                 </td>
                 <td className="px-4 py-2 text-xs">
@@ -207,7 +208,8 @@ function CellVehicles({ cell, openId, onOpen }: { cell: MatrixCell; openId: stri
                   {domesticConfirmed && <div className="text-slate-600">매출 · 국내 매출 확정 (회계 확인)</div>}
                   {purchase.map((i) => <Issue key={i.code} side="매입" title={i.title} amount={i.amount} owner={OWNER_LABEL[i.owner]} tone="amber" />)}
                   {stolenHold > 0 && <div className="text-slate-700">매입 · 도난 차량 · 공제 보류 {won(stolenHold)} · 매입 취소 예정</div>}
-                  {!sale.length && !domesticConfirmed && !purchase.length && !stolenHold && <span className="text-slate-400">짝이 맞음</span>}
+                  {unconfirmedReason && <div className="text-slate-600">매출 · 대조 대기 · 담당 {v.sale.domesticClaim ? "회계" : "영업"}</div>}
+                  {!unconfirmedReason && !sale.length && !domesticConfirmed && !purchase.length && !stolenHold && <span className="text-slate-400">짝이 맞음</span>}
                 </td>
               </tr>
             ))}
