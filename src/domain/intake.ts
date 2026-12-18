@@ -1,4 +1,5 @@
 import { BASE_DOCS } from "./checklist";
+import { invoiceDueDate } from "./format";
 import { inputVat } from "./rules";
 import type { DomesticDraft, CounterpartyType, LookupResult, SaleType, Vehicle } from "./types";
 
@@ -56,11 +57,12 @@ export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: str
       },
     ];
   }
+  const due = f.purchasedAt ? `발급 기한과 같은 ${invoiceDueDate(f.purchasedAt)}까지 수취합니다.` : "매입일을 입력하면 기한을 계산합니다.";
   return [
     {
       tone: "ok",
       text:
-        `월합계 세금계산서 발행 대기로 등록합니다. 수취 기한은 매입일 기준 다음 달 10일입니다. 받기 전에는 이 차량의 매입세액 ${vat.toLocaleString("ko-KR")}원이 미수취 매입세액 한도 안에 들어갈 때만 조건부로 보낼 수 있습니다.` +
+        `월합계 세금계산서 발행 대기로 등록합니다. ${due} 받기 전에는 이 차량의 매입세액 ${vat.toLocaleString("ko-KR")}원이 미수취 매입세액 한도 안에 들어갈 때만 조건부로 보낼 수 있습니다.` +
         (f.paymentMethod === "cash" ? " 현금 결제여도 세금계산서가 발행되면 공제됩니다." : ""),
     },
   ];

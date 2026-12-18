@@ -71,8 +71,9 @@ export function ApproveDialog({
               <input value={reason} onChange={(e) => setReason(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5" />
             </label>
             <div>
-              <span className="text-slate-600">세금계산서 수취 기한</span>
-              <div className="mt-1 font-medium">{dues.join(", ")} (매입일이 속한 달의 다음 달 10일 · 월합계 발행 기한)</div>
+              <span className="text-slate-600">월합계 세금계산서 수취 기한</span>
+              <div className="mt-1 font-medium">{dues.join(", ")}</div>
+              <p className="text-xs text-slate-600">매입일 기준 다음 달 10일이 주말·공휴일이면 다음 영업일로 조정합니다. 사내 수취 기한은 발급 기한과 같습니다.</p>
               <p className="mt-1 text-xs text-slate-500">홈택스에서 세금계산서가 매칭되면 차감한 매입세액만큼 한도가 돌아옵니다.</p>
             </div>
           </div>

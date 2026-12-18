@@ -48,7 +48,7 @@ export interface Vehicle {
     amount: number; // 매입가 (한도 계산 기준)
     purchasedAt: string; // 매입일 = 매입 세금계산서의 공급일. 수취 기한은 이 날짜로 정해지고 시연 기준일과 무관하다.
     deductionMethod: "general" | "usedCarSpecial";
-    // 매입 세금계산서 (홈택스 매칭 결과). pending: 매입처가 월합계로 다음 달 10일까지 발행 예정
+    // 매입 세금계산서 (홈택스 매칭 결과). pending: 매입처의 월합계 발급 대기
     // missing: 발행 대상인데 받을 수 없음(현금 거래 등) / none: 개인 매입처럼 세금계산서 대상이 아님
     taxInvoice: "verified" | "pending" | "missing" | "none";
     invoiceReview?: {
@@ -138,7 +138,7 @@ export interface Approval {
   at: string;
   role: string;
   reason?: string;
-  dueDate?: string; // 승인 당시 기록한 세금계산서 수취 기한 (화면은 매입일로 다시 계산하며 같은 값)
+  dueDate?: string; // 승인 당시 기록한 세금계산서 수취 기한 (현재 기한은 매입일과 휴일 자료로 다시 계산)
   amount: number; // 조건부: 한도에서 차감한 매입세액
 }
 

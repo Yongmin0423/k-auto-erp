@@ -324,7 +324,7 @@ function pendingInvoice(v: Vehicle, settings: ControlSettings): Issue[] {
   const evidence = [
     `매입세액 = ${won(p.amount)} × 10/110 = ${won(vat)}`,
     "세금계산서가 끝내 오지 않으면 공제받지 못해 잃는 돈이 이 금액입니다 · 부가가치세법 제39조",
-    "월합계 세금계산서는 공급일이 속한 달의 다음 달 10일까지 발행 · 부가가치세법 제34조 제3항",
+    "월합계 발급 기한은 공급일 기준 다음 달 10일이며 주말·공휴일이면 다음 영업일입니다. (부가가치세법 제34조 제3항)",
     `수취 기한 ${invoiceDueDate(p.purchasedAt)} (공급일 = 매입일 ${p.purchasedAt} 기준)`,
   ];
   if (p.receivedInvoice) {

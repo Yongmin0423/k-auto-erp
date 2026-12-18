@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { generate } from "@/data/generate";
 import { DEFAULT_SETTINGS } from "./checklist";
+import { invoiceDueDate } from "./format";
 import { checkRequest, limitUsage } from "./limit";
 import { countByStatus, evaluate } from "./rules";
 
@@ -260,6 +261,21 @@ describe("P0-1 승인 검증: 초기 200대에 없는 예외를 주입", async (
   });
 });
 
+describe("월합계 세금계산서 발급 기한", () => {
+  test.each([
+    ["2026-11-30", "2026-12-10", "평일은 유지"],
+    ["2026-09-30", "2026-10-12", "토요일과 일요일"],
+    ["2026-12-31", "2027-01-11", "연도 변경과 일요일"],
+    ["2024-03-01", "2024-04-11", "평일인 국회의원 선거일"],
+    ["2024-01-31", "2024-02-13", "설 연휴와 대체공휴일"],
+    ["2022-09-01", "2022-10-11", "한글날 대체공휴일"],
+    ["2027-09-22", "2027-10-12", "일요일과 한글날 대체공휴일 연속"],
+    ["2029-01-05", "2029-02-15", "주말과 설 연휴 연속"],
+  ])("%s → %s (%s)", (purchase, expected) => {
+    expect(invoiceDueDate(purchase)).toBe(expected);
+  });
+});
+
 describe("P0-3 수취 기한 고정과 연체 시 신규 조건부 중지", async () => {
   const { planApproval } = await import("./approval");
   const { invoiceDeadlines, invoiceDueOf, limitUsage: usage } = await import("./limit");
@@ -275,21 +291,24 @@ describe("P0-3 수취 기한 고정과 연체 시 신규 조건부 중지", asyn
   test("기한은 매입일 기준이라 시연 기준일이 달을 넘겨도 변하지 않는다", () => {
     const { first } = setup();
     expect(first.purchase.purchasedAt.startsWith("2026-12")).toBe(true);
-    expect(invoiceDueOf(first)).toBe("2027-01-10");
+    expect(invoiceDueOf(first)).toBe("2027-01-11");
   });
 
   test("기한 전에는 조건부 승인 가능, D-3 이내면 임박으로 잡힌다", () => {
     const { vs, second, approvals } = setup();
-    expect(invoiceDeadlines(vs, approvals, "2027-01-07").dueSoon).toHaveLength(1);
-    expect(invoiceDeadlines(vs, approvals, "2027-01-10").overdue).toHaveLength(0);
-    expect(planApproval([second.id], vs, approvals, settings, { today: "2027-01-10" }).conditional).toHaveLength(1);
+    expect(invoiceDeadlines(vs, approvals, "2027-01-07").dueSoon).toHaveLength(0);
+    expect(invoiceDeadlines(vs, approvals, "2027-01-08").dueSoon[0].left).toBe(3);
+    expect(invoiceDeadlines(vs, approvals, "2027-01-10").dueSoon[0].left).toBe(1);
+    expect(invoiceDeadlines(vs, approvals, "2027-01-11").dueSoon[0].left).toBe(0);
+    expect(invoiceDeadlines(vs, approvals, "2027-01-11").overdue).toHaveLength(0);
+    expect(planApproval([second.id], vs, approvals, settings, { today: "2027-01-11" }).conditional).toHaveLength(1);
   });
 
   test("기한이 지나면 한도가 남아 있어도 신규 조건부는 막히고, 일반 승인은 된다", () => {
     const { vs, second, normal, approvals } = setup();
     expect(usage(vs, approvals, settings).available).toBe(13_000_000);
     const plan = planApproval([second.id, normal.id], vs, approvals, settings, { today: "2027-01-12" });
-    expect(plan.overdue.map((x) => x.left)).toEqual([-2]);
+    expect(plan.overdue.map((x) => x.left)).toEqual([-1]);
     expect(plan.conditional).toHaveLength(0);
     expect(plan.normal.map((v) => v.id)).toEqual([normal.id]);
     expect(plan.excluded[0].reason).toContain("신규 조건부 승인 중지");
@@ -641,7 +660,7 @@ describe("표에서 찾고 거르기: 검색·기간·다음 기한", async () =
     const appr = { vehicleId: c.id, type: "conditional" as const, at: "2026-12-17 10:00", role: "영업", amount: 2_000_000 };
     expect(t.nextDeadline(c, appr, settings)!.label).toBe("적재");
     c.shipment = { blNo: "X", shippedAt: "2026-12-17" };
-    expect(t.nextDeadline(c, appr, settings)).toEqual({ date: "2027-01-10", label: "세금계산서" });
+    expect(t.nextDeadline(c, appr, settings)).toEqual({ date: "2027-01-11", label: "세금계산서" });
     expect(t.nextDeadline(vs[2], undefined, settings)).toBeUndefined();
   });
 });

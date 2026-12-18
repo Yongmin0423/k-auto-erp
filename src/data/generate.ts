@@ -152,7 +152,7 @@ export function generate(): Vehicle[] {
     };
     v.exportDeclaration.vin = v.vin;
     v.purchase.documentVin = v.vin;
-    // 매입 → 말소 → 수출신고 수리 순서. 모두 12월이라 월합계 세금계산서 기한은 2027-01-10이다.
+    // 매입 → 말소 → 수출신고 수리 순서. 12월 매입분의 월합계 기한은 1월 10일이 일요일이므로 2027-01-11이다.
     v.purchase.purchasedAt = `2026-12-${String(acceptedDay - 4).padStart(2, "0")}`;
     v.sale.invoiceVin = v.vin;
     // 압류·저당·도난 차량은 말소할 수 없다. 나머지는 수리 3일 전에 수출 말소를 마쳤다.

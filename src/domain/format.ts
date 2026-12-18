@@ -1,3 +1,6 @@
+import * as holidayYears from "@hyunbinseo/holidays-kr/all";
+import { getHolidays } from "korean-holidays";
+
 // 숫자는 항상 원화로, 기한은 D-day로 보여준다.
 
 export function won(n: number): string {
@@ -32,12 +35,33 @@ export function dday(today: string, due: string): string {
   return d > 0 ? `D-${d}` : `D+${-d} 연체`;
 }
 
-// 월합계 세금계산서 발행 기한: 공급일이 속한 달의 다음 달 10일 (부가가치세법 제34조 제3항)
+// 월력요항 기반 자료(선거일·임시공휴일 포함)를 우선하고 미수록 연도만 규칙으로 추정한다.
+// 음력 변환은 차량마다 반복하지 않도록 연도별로 캐시한다.
+const holidays = new Map(Object.entries(holidayYears).map(([key, dates]) =>
+  [Number(key.slice(1)), new Set(Object.keys(dates))] as const
+));
+
+function holidaysFor(year: number) {
+  const known = holidays.get(year);
+  if (known) return known;
+  // getHolidays는 로컬 자정 기준 Date를 반환하므로 UTC 변환 시 날짜가 달라질 수 있다.
+  const estimated = new Set(getHolidays(year).map(({ date }) =>
+    `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  ));
+  holidays.set(year, estimated);
+  return estimated;
+}
+
+// 부가가치세법 제34조 제3항. 월합계 발급 기한을 사내 수취·대사 기한으로도 쓴다.
 export function invoiceDueDate(date: string): string {
-  const [y, m] = date.split("-").map(Number);
-  const ny = m === 12 ? y + 1 : y;
-  const nm = m === 12 ? 1 : m + 1;
-  return `${ny}-${String(nm).padStart(2, "0")}-10`;
+  const [year, month] = date.split("-").map(Number);
+  // UTC 월 인덱스는 0부터 시작하므로 매입 월을 그대로 넣으면 다음 달이다.
+  const due = new Date(Date.UTC(year, month, 10));
+  const closed = holidaysFor(due.getUTCFullYear());
+  while (due.getUTCDay() === 0 || due.getUTCDay() === 6 || closed.has(due.toISOString().slice(0, 10))) {
+    due.setUTCDate(due.getUTCDate() + 1);
+  }
+  return due.toISOString().slice(0, 10);
 }
 
 // 'YYYY-MM-DD HH:mm'에 시간을 더한다. 회계 응답 기한 = 요청 시각 + 설정한 시간 (기준일을 바꿔도 고정)

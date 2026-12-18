@@ -85,6 +85,15 @@ test("개인 매입 직후 공제액은 유지되고, 제작일과 수리일 모
   expect(close().purchase.special.amount).toBe(2_000_000);
 });
 
+test("공휴일 조정 후 기한 당일까지 승인하고 이력에 같은 날짜를 기록한다", () => {
+  state().setToday("2027-01-11");
+  expect(state().approve(["V-004"], { reason: "월합계" }).ok).toBe(true);
+  expect(state().approvals[0].dueDate).toBe("2027-01-11");
+  expect(state().timeline[0].detail).toContain("수취 기한 2027-01-11");
+  state().setToday("2027-01-12");
+  expect(state().approve(["V-007"], { reason: "월합계" }).ok).toBe(false);
+});
+
 test("최초 승인 요청도 수취 기한이 지나면 제외하고 일반 건은 처리한다", () => {
   state().setToday("2027-01-12");
   expect(state().approve(["V-004"], { reason: "월합계" }).ok).toBe(false);

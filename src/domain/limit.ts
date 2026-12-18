@@ -21,7 +21,7 @@ export function limitUsage(vs: Vehicle[], approvals: Approval[], settings: Contr
   return { total: settings.teamLimit, prior: PRIOR_PENDING_VAT, reserved, used, available: settings.teamLimit - used };
 }
 
-// 세금계산서 수취 기한: 공급일(매입일)이 속한 달의 다음 달 10일. 시연 기준일을 바꿔도 변하지 않는다.
+// 세금계산서 수취 기한: 월합계 발급 기한과 같은 날짜로 관리한다. 시연 기준일을 바꿔도 변하지 않는다.
 export function invoiceDueOf(v: Vehicle): string {
   return invoiceDueDate(v.purchase.purchasedAt);
 }
@@ -33,7 +33,10 @@ export function openConditional(vs: Vehicle[], approvals: Approval[], today: str
     .filter((a) => a.type === "conditional")
     .map((a) => byId.get(a.vehicleId))
     .filter((v): v is Vehicle => !!v && isInvoiceOpen(v))
-    .map((v) => ({ v, due: invoiceDueOf(v), left: daysBetween(today, invoiceDueOf(v)) }));
+    .map((v) => {
+      const due = invoiceDueOf(v);
+      return { v, due, left: daysBetween(today, due) };
+    });
 }
 
 // 기획안 5장: 수취 기한을 넘긴 건이 하나라도 있으면 신규 조건부 승인만 멈춘다. 일반 승인과 매칭은 계속된다.
