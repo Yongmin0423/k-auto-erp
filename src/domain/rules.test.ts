@@ -162,7 +162,8 @@ describe("회계 할 일과 부가세 마감", () => {
     expect(s.notShippable.count).toBe(10);
     expect(s.zeroRateUnsure.count).toBe(12); // 매출 유형 충돌 12대
     expect(c.todos.find((t) => t.key === "accounting")!.ids).toHaveLength(2);
-    expect(c.remaining).toBe(30 + 12 + 2);
+    expect(c.todos.find((t) => t.key === "undecided")!.ids).toHaveLength(1); // 명의 확인 2대는 중복 집계하지 않음
+    expect(c.remaining).toBe(30 + 12 + 2 + 1);
   });
 });
 
@@ -299,6 +300,8 @@ describe("P0-3 수취 기한 고정과 연체 시 신규 조건부 중지", asyn
     first.purchase.taxInvoice = "verified";
     expect(usage(vs, approvals, settings).available).toBe(15_000_000);
     expect(invoiceDeadlines(vs, approvals, "2027-01-12").overdue).toHaveLength(0);
+    expect(planApproval([second.id], vs, approvals, settings, { today: "2027-01-12" }).excluded[0].reason).toContain("기한 경과");
+    second.purchase.purchasedAt = "2027-01-01";
     expect(planApproval([second.id], vs, approvals, settings, { today: "2027-01-12" }).conditional).toHaveLength(1);
   });
 
@@ -360,9 +363,10 @@ describe("05 회계 숫자 카드: 금액 → 원거래 → 처리 후 변화", 
   const todo = (vs: ReturnType<typeof generate>, approvals: ReturnType<typeof condApprovals>) =>
     vs.filter((v) => needsAccounting(v, displayStatus(v, evaluate(v, settings, vs), approvals.find((a) => a.vehicleId === v.id)), approvals.find((a) => a.vehicleId === v.id))).length;
 
-  test("초기 카드 4개: 2억 2,855만(원 단위 228,545,457) / 6,000만 / 400만 / 2,106만", () => {
+  test("초기 카드 4개: 2억 2,265만(원 단위 222,654,548) / 6,000만 / 400만 / 2,106만", () => {
     const c = close(generate());
-    expect(card(c, "deductible").amount).toBe(228_545_457);
+    expect(c.purchase.specialPending).toMatchObject({ count: 3, amount: 5_890_909 });
+    expect(card(c, "deductible").amount).toBe(222_654_548);
     expect(card(c, "pending")).toMatchObject({ amount: 60_000_000, count: 30 });
     expect(card(c, "excluded")).toMatchObject({ amount: 4_000_000, count: 4 });
     expect(card(c, "r2")).toMatchObject({ amount: 21_060_000, count: 12 });
@@ -390,7 +394,7 @@ describe("05 회계 숫자 카드: 금액 → 원거래 → 처리 후 변화", 
     const c = close(vs, approvals);
     expect(limitUsage(vs, approvals, settings).available).toBe(3_000_000);
     expect(card(c, "pending")).toMatchObject({ amount: 58_000_000, count: 29 });
-    expect(card(c, "deductible").amount).toBe(230_545_457);
+    expect(card(c, "deductible").amount).toBe(224_654_548);
     expect(todo(vs, approvals)).toBe(8);
   });
 
@@ -416,7 +420,7 @@ describe("05 회계 숫자 카드: 금액 → 원거래 → 처리 후 변화", 
 });
 
 describe("P0-2 새 차량 한 대: 매입 등록 → 인보이스 → 수출신고", async () => {
-  const { EXAMPLE_VINS, mockLookup, mockDeclaration } = await import("@/data/mockIntake");
+  const { EXAMPLE_VINS, mockLookup, mockDeclaration, mockDocumentCheck } = await import("@/data/mockIntake");
   const { RATE } = await import("@/data/generate");
   const intake = await import("./intake");
   const { planApproval } = await import("./approval");
@@ -439,6 +443,7 @@ describe("P0-2 새 차량 한 대: 매입 등록 → 인보이스 → 수출신�
   const register = (vs: import("./types").Vehicle[], f = form()) => {
     const lookup = mockLookup(f.vin, "2026-12-17 10:00");
     const v = intake.vehicleFromPurchase(f, intake.nextVehicleId(vs), lookup, "2026-12-17 10:00");
+    mockDocumentCheck(v);
     vs.push(v);
     return v;
   };
@@ -513,7 +518,7 @@ describe("P0-2 새 차량 한 대: 매입 등록 → 인보이스 → 수출신�
     expect(closeBuckets(vs, [], settings).sales.zeroRate.count).toBe(179);
   });
 
-  test("개인 매입은 신고 결과 후 바로 승인 가능, 서류를 빠뜨리면 매입 서류 누락", () => {
+  test("개인 매입의 필수 서류는 첨부 후 확인까지 필요하고 제작일 미상은 특례만 보류", () => {
     const vs = generate();
     const v = register(vs, form({ counterpartyType: "individual", counterpartyName: "김민수", docs: ["매매계약서", "자동차등록증"] }));
     Object.assign(v.sale, draft(v));
@@ -521,6 +526,15 @@ describe("P0-2 새 차량 한 대: 매입 등록 → 인보이스 → 수출신�
     const e = evaluate(v, settings, vs);
     expect(e.issues.map((i) => i.code)).toEqual(["DOC_MANDATORY"]);
     v.purchase.documents.forEach((d) => (d.status = "uploaded"));
+    expect(evaluate(v, settings, vs).ship).toBe("review");
+    expect(planApproval([v.id], vs, [], settings).excluded[0].reason).toBe("매입 서류 확인 대기");
+    v.purchase.documents.forEach((d) => (d.status = "verified"));
+    expect(evaluate(v, settings, vs).ship).toBe("approvable");
+    expect(closeBuckets(vs, [], settings).specialPending.ids).toContain(v.id);
+    v.manufacturedAt = "2020-02-10";
+    expect(closeBuckets(vs, [], settings).special.ids).toContain(v.id);
+    v.manufacturedAt = "2026-02-10";
+    expect(closeBuckets(vs, [], settings).nonDeductible.map((n) => n.id)).toContain(v.id);
     expect(evaluate(v, settings, vs).ship).toBe("approvable");
   });
 });

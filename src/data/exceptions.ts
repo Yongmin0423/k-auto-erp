@@ -18,7 +18,7 @@ const restoreDocs = (v: Vehicle) => {
   const names = BASE_DOCS[v.purchase.counterpartyType];
   const have = new Set(v.purchase.documents.map((d) => d.name));
   v.purchase.documents = [
-    ...names.filter((n) => !have.has(n)).map((name) => ({ name, status: "uploaded" as const })),
+    ...names.filter((n) => !have.has(n)).map((name) => ({ name, status: "verified" as const })),
     ...v.purchase.documents,
   ];
 };
@@ -51,7 +51,7 @@ export const SAMPLE_CASES: SampleCase[] = [
   {
     id: "V-204",
     label: "매입 서류가 한 장도 없음",
-    resolveLabel: "필수 서류 올리기",
+    resolveLabel: "필수 서류 첨부·모의 대조",
     model: "기아 모닝",
     break: (v) => (v.purchase.documents = []),
     resolve: restoreDocs,
@@ -59,7 +59,7 @@ export const SAMPLE_CASES: SampleCase[] = [
   {
     id: "V-205",
     label: "필수 서류(매매계약서)가 목록에서 빠짐",
-    resolveLabel: "매매계약서 올리기",
+    resolveLabel: "매매계약서 첨부·모의 대조",
     model: "현대 쏘나타",
     break: (v) => (v.purchase.documents = v.purchase.documents.filter((d) => d.name !== "매매계약서")),
     resolve: restoreDocs,

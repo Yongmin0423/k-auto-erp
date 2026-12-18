@@ -5,7 +5,9 @@ import { OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import { LOOKUP_LABEL, OWNER_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
-import { zeroRateEvidence } from "@/domain/rules";
+import { mockInvoice } from "@/data/mockInvoice";
+import { compareInvoice } from "@/domain/invoiceMatch";
+import { needsManufactureDate, specialPendingReasons, zeroRateEvidence } from "@/domain/rules";
 import type { Issue, Vehicle } from "@/domain/types";
 import { ROLE_LABEL, useErpStore, type Role } from "@/store/erpStore";
 import { InvoiceSection } from "./InvoiceSection";
@@ -38,7 +40,7 @@ function INVOICE_STATUS(v: Vehicle, today: string): string {
     const due = invoiceDueOf(v);
     return `❌ 발행 대기 · 기한 ${due} (${dday(today, due)})`;
   }
-  if (t === "missing") return "❌ 없음 (받을 수 없는 거래)";
+  if (t === "missing") return v.purchase.invoiceReview?.confirmedAt ? "공제 제외 (회계 확인)" : "발행 불가 검토 중";
   return "— 해당 없음 (개인 매입)";
 }
 
@@ -57,7 +59,9 @@ export function VehicleDrawer({
     (t) => t.vehicleId === v.id,
   );
   const today = useErpStore((s) => s.today);
-  const { uploadDoc, verifyDoc, matchInvoice, resolveSample } = useErpStore();
+  const { uploadDoc, verifyDoc, resolveSample, setManufacturedAt } = useErpStore();
+  const pendingReasons = specialPendingReasons(v);
+  const [date, setDate] = useState("");
 
   return (
     <aside className="flex h-[calc(100vh-200px)] w-[460px] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -80,6 +84,8 @@ export function VehicleDrawer({
               const excluded = e.issues
                 .filter((i) => i.level === "account")
                 .reduce((a, i) => a + (i.amount ?? 0), 0);
+              if (pendingReasons.length || e.issues.some((i) => i.code === "INVOICE_REVIEW"))
+                return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800">공제 판정 대기</span>;
               if (!waiting && !excluded)
                 return (
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-700">
@@ -173,8 +179,25 @@ export function VehicleDrawer({
 
         {e.issues.length === 0 && !approval && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800">
-            걸린 규칙이 없습니다. 승인할 수 있습니다.
+            선적 요건을 충족했습니다. 승인할 수 있습니다.
           </div>
+        )}
+
+        {pendingReasons.length > 0 && (
+          <section className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <h3 className="font-medium">특례 판정 대기</h3>
+            <p>확인 필요 · {pendingReasons.join(", ")}</p>
+            <p className="text-xs">근거가 갖춰질 때까지 공제 대상액에서 보류합니다.</p>
+            {needsManufactureDate(v) && role === "accounting" && (
+              <div className="flex items-center gap-2 text-xs">
+                <label>등록증 제작일 <input className="rounded border bg-white p-1" type="date" max={v.purchase.purchasedAt}
+                  value={date} onChange={(e) => setDate(e.target.value)} /></label>
+                <button className="rounded bg-slate-900 px-2 py-1 text-white disabled:opacity-40"
+                  disabled={!date || date > v.purchase.purchasedAt}
+                  onClick={() => notify(setManufacturedAt(v.id, date).message)}>제작일 확인</button>
+              </div>
+            )}
+          </section>
         )}
 
         {e.issues.map((i) => (
@@ -237,7 +260,7 @@ export function VehicleDrawer({
                   <td className="py-1.5 text-slate-500">유형</td>
                   <td>
                     {v.purchase.deductionMethod === "usedCarSpecial"
-                      ? "중고차 특례 공제"
+                      ? `중고차 특례 · 제작일 ${v.manufacturedAt || "미확인"}`
                       : "일반 매입세액공제"}
                   </td>
                   <td
@@ -354,18 +377,7 @@ export function VehicleDrawer({
               <span>매입 세금계산서</span>
               <span className="flex items-center gap-2 text-xs">
                 {INVOICE_STATUS(v, today)}
-                {v.purchase.taxInvoice === "pending" &&
-                  role === "accounting" && (
-                    <button
-                      onClick={() => {
-                        matchInvoice(v.id);
-                        notify("홈택스 매입 세금계산서를 매칭했습니다.");
-                      }}
-                      className="rounded bg-slate-900 px-2 py-0.5 text-white"
-                    >
-                      홈택스 매칭
-                    </button>
-                  )}
+                {v.purchase.invoiceNumber && <span>{v.purchase.invoiceNumber}</span>}
               </span>
             </li>
           </ul>
@@ -408,6 +420,12 @@ export function VehicleDrawer({
 
 // 사유 입력 창 문구. 반려 사유는 영업 화면에 그대로 보이므로 "무엇을 고치면 되는지"가 드러나게 받는다.
 const REASON_DIALOG = {
+  requestInvoice: {
+    title: "발행 불가 사유 보완", description: "매입처의 회신과 확인 근거를 남겨 주세요.", confirmLabel: "회계에 다시 요청",
+  },
+  rejectInvoice: {
+    title: "발행 불가 사유 반려", description: "영업에서 보완할 내용이나 정정할 거래 유형을 알려 주세요.", confirmLabel: "반려", danger: true,
+  },
   claimDomestic: {
     title: "국내 판매로 정정",
     description:
@@ -458,7 +476,7 @@ function IssueCard({
 }) {
   const [open, setOpen] = useState(false);
   const [ask, setAsk] = useState<
-    null | "claimDomestic" | "rejectDomestic" | "rejectOwner"
+    keyof typeof REASON_DIALOG | null
   >(null);
   const {
     relookup,
@@ -469,7 +487,7 @@ function IssueCard({
     requestOwnerReview,
     confirmOwner,
     rejectOwner,
-    matchInvoice,
+    reviewInvoice,
     lookingUp,
     today,
     settings,
@@ -478,6 +496,7 @@ function IssueCard({
   const busy = lookingUp.includes(v.id);
   // 이 카드가 회계 반려로 영업에게 돌아온 건인지
   const rejectedHere =
+    (issue.code === "INVOICE_REVIEW" && row.rejected?.what === "발행 불가 확인") ||
     (issue.code === "OWNER_MISMATCH" && row.rejected?.what === "명의 확인") ||
     (issue.code === "R2" && row.rejected?.what === "국내 판매 정정");
   const isOwner = (r: Role) => role === r;
@@ -556,23 +575,33 @@ function IssueCard({
         )}
       </div>
     );
+  } else if (issue.code === "INVOICE_REVIEW") {
+    const primary = "rounded bg-slate-900 px-3 py-1 text-white";
+    const secondary = "rounded border border-slate-300 bg-white px-3 py-1";
+    if (role !== issue.owner) actions = notMine(issue.owner === "accounting" ? "회계" : "영업");
+    else if (role === "accounting") actions = (
+      <>
+        <button className={primary} onClick={() => notify(reviewInvoice(v.id, "confirm").message)}>확인 후 공제 제외</button>
+        <button className={secondary} onClick={() => setAsk("rejectInvoice")}>반려</button>
+      </>
+    );
+    else actions = (
+      <>
+        <button className={primary} onClick={() => setAsk("requestInvoice")}>사유 보완 후 요청</button>
+        <button className={secondary} onClick={() => notify(reviewInvoice(v.id, "pending").message)}>월합계 발행 예정으로 정정</button>
+      </>
+    );
   } else if (issue.code === "INVOICE_PENDING") {
     const due = invoiceDueOf(v);
     actions = isOwner("accounting") ? (
-      <button
-        onClick={() => {
-          matchInvoice(v.id);
-          notify("홈택스 매입 세금계산서를 매칭했습니다.");
-        }}
-        className="rounded bg-slate-900 px-3 py-1 text-white"
-      >
-        홈택스 세금계산서 매칭 (모의)
-      </button>
+      <InvoiceMatch v={v} notify={notify} />
     ) : (
       <span className="text-xs text-slate-600">
         {row.approval
-          ? `조건부로 나갔습니다. 세금계산서 수취 기한 ${due} (${dday(today, due)}). 홈택스에 들어오면 회계가 매칭합니다.`
-          : issue.level === "conditional"
+          ? `조건부 승인했습니다. 세금계산서 수취 기한 ${due} (${dday(today, due)}). 홈택스에 들어오면 회계가 매칭합니다.`
+          : row.status === "conditional" && due < today
+            ? "수취 기한이 지났습니다. 회계 매칭 후 일반 승인을 요청하세요."
+          : row.status === "conditional"
             ? "표에서 체크하고 [선택 차량 승인]으로 조건부 요청합니다."
             : "매입처에 세금계산서 발행을 요청해 주세요."}
       </span>
@@ -721,7 +750,9 @@ function IssueCard({
           {...REASON_DIALOG[ask]}
           onClose={() => setAsk(null)}
           onConfirm={(reason) => {
-            if (ask === "claimDomestic") {
+            if (ask === "rejectInvoice" || ask === "requestInvoice") {
+              notify(reviewInvoice(v.id, ask === "rejectInvoice" ? "reject" : "request", reason).message);
+            } else if (ask === "claimDomestic") {
               claimDomestic(v.id, reason);
               notify(
                 "국내 판매로 정정했습니다. 세금계산서 처리를 위해 회계 확인으로 넘어갑니다.",
@@ -754,5 +785,39 @@ function IssueCard({
         </ul>
       )}
     </section>
+  );
+}
+
+function InvoiceMatch({ v, notify }: { v: Vehicle; notify: (m: string) => void }) {
+  const { vehicles, matchInvoice } = useErpStore();
+  const [corrected, setCorrected] = useState(false);
+  const line = mockInvoice(v, corrected);
+  const { checks, errors, duplicate } = compareInvoice(v, line, vehicles);
+  const format = (value: number | string) => typeof value === "number" ? won(value) : value;
+  return (
+    <div className="w-full space-y-2 rounded-md bg-white p-3 text-xs">
+      <h4 className="font-semibold">홈택스 월합계 대조 · 차량 배분액 (모의)</h4>
+      <table className="w-full text-right">
+        <thead className="text-slate-500">
+          <tr><th className="text-left">항목</th><th>매입 자료</th><th>수취 자료</th></tr>
+        </thead>
+        <tbody>
+          {checks.map(({ label, expected, actual }) => (
+            <tr key={label} className={expected !== actual ? "bg-red-50 font-medium text-red-700" : ""}>
+              <td className="py-1 text-left">{label}</td><td>{format(expected)}</td><td>{format(actual)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>승인번호 {line.number} · {duplicate ? "중복" : "미사용"}</p>
+      {errors.length > 0 && <p className="font-medium text-red-700">매칭 보류 · {errors.join(" · ")}</p>}
+      <div className="flex gap-2">
+        <button disabled={!!errors.length} onClick={() => notify(matchInvoice(v.id, corrected).message)}
+          className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-40">홈택스 세금계산서 매칭 (모의)</button>
+        {v.id === "V-007" && !corrected && (
+          <button onClick={() => setCorrected(true)} className="rounded border border-slate-300 px-2">정정본 조회 (모의)</button>
+        )}
+      </div>
+    </div>
   );
 }

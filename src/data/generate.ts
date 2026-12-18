@@ -122,6 +122,10 @@ export function generate(): Vehicle[] {
         amount: price,
         purchasedAt: "", // 아래에서 채움
         deductionMethod: cpType === "individual" ? "usedCarSpecial" : "general",
+        // 기본 현금 매입 예시는 이미 회계가 발행 불가 사유를 확인한 건이다.
+        invoiceReview: kind === "r2AlertC" ? {
+          reason: "매입처 발행 불가 회신 확인", requestedAt: "2026-12-16 10:00", confirmedAt: "2026-12-16 11:00",
+        } : undefined,
         taxInvoice: cpType === "individual" ? "none" : kind === "r2AlertC" ? "missing" : kind === "conditional" ? "pending" : "verified",
         documents,
       },

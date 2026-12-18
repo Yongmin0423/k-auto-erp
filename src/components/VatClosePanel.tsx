@@ -176,9 +176,15 @@ export function VatClosePanel() {
             <tbody className="divide-y divide-slate-100">
               <Line label="일반 공제 대상 (세금계산서 매칭)" n={purchase.deductible.count} amount={purchase.deductible.amount} />
               <Line label="중고차 특례 공제 (개인 매입)" n={purchase.special.count} amount={purchase.special.amount} />
+              {purchase.specialPending.count > 0 && (
+                <Line label="특례 판정 대기" sub="공제 대상액에서 보류" n={purchase.specialPending.count} amount={purchase.specialPending.amount} tone="amber" />
+              )}
+              {purchase.reviewPending.count > 0 && (
+                <Line label="발행 불가 사유 검토 중" n={purchase.reviewPending.count} amount={purchase.reviewPending.amount} tone="amber" />
+              )}
               <Line
                 label="증빙 미수취 (세금계산서 발행 대기)"
-                sub={`${purchase.pendingShipped.count ? `조건부로 나간 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}기한 내 오면 공제`}
+                sub={`${purchase.pendingShipped.count ? `조건부 승인 ${purchase.pendingShipped.count}대 ${won(purchase.pendingShipped.amount)} 포함 · ` : ""}기한 내 오면 공제`}
                 n={purchase.pending.count}
                 amount={purchase.pending.amount}
                 tone="amber"
@@ -263,7 +269,7 @@ export function VatClosePanel() {
     </div>
       {openRow && (
         <div className="sticky top-4">
-          <VehicleDrawer row={openRow} onClose={() => setOpenId(null)} notify={setToast} />
+          <VehicleDrawer key={openRow.v.id} row={openRow} onClose={() => setOpenId(null)} notify={setToast} />
         </div>
       )}
       {toast && <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>}

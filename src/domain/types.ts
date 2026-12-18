@@ -36,6 +36,13 @@ export interface Vehicle {
     // 매입 세금계산서 (홈택스 매칭 결과). pending: 매입처가 월합계로 다음 달 10일까지 발행 예정
     // missing: 발행 대상인데 받을 수 없음(현금 거래 등) / none: 개인 매입처럼 세금계산서 대상이 아님
     taxInvoice: "verified" | "pending" | "missing" | "none";
+    invoiceReview?: {
+      reason: string;
+      requestedAt: string;
+      confirmedAt?: string;
+      rejection?: { reason: string; at: string };
+    };
+    invoiceNumber?: string; // 모의 대사로 연결한 세금계산서 승인번호
     documents: DocItem[];
   };
 

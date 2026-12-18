@@ -1,4 +1,4 @@
-import { invoiceDeadlines } from "./limit";
+import { invoiceDeadlines, invoiceDueOf } from "./limit";
 import { evaluate } from "./rules";
 import type { Approval, ControlSettings, Issue, ShipStatus, Vehicle } from "./types";
 
@@ -47,6 +47,12 @@ export function planApproval(
         status: "conditional",
         reason: `신규 조건부 승인 중지 (세금계산서 연체 ${ids.length}건)`,
         next: `${ids.slice(0, 3).join(", ")}${ids.length > 3 ? " 등" : ""}의 세금계산서가 매칭되면 다시 요청할 수 있습니다. 일반 승인은 계속됩니다.`,
+      });
+    } else if (e.ship === "conditional" && opts.today && invoiceDueOf(v) < opts.today) {
+      excluded.push({
+        id, status: "conditional",
+        reason: `세금계산서 수취 기한 경과 (${invoiceDueOf(v)})`,
+        next: "회계가 세금계산서를 매칭한 후 일반 승인을 요청하세요.",
       });
     } else if (e.ship === "conditional") conditional.push(v);
     else {

@@ -29,3 +29,11 @@ export function mockDeclaration(v: Vehicle, today: string): Pick<Vehicle, "expor
     deregisteredAt: today,
   };
 }
+
+// 정상 예시 VIN에만 자동 대조된 원본이 있다. 그 외 첨부는 회계가 직접 확인한다.
+export function mockDocumentCheck(v: Vehicle) {
+  if (v.vin !== EXAMPLE_VINS.normal || v.purchase.documentVin !== v.vin) return;
+  for (const doc of v.purchase.documents) {
+    if (doc.status === "uploaded") doc.status = "verified";
+  }
+}

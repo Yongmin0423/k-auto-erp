@@ -245,6 +245,18 @@ function review(v: Vehicle): Issue[] {
     });
   }
 
+  const unverified = unverifiedDocsOf(v);
+  if (unverified.length) {
+    out.push({
+      code: "DOC_UNVERIFIED", level: "review", owner: "accounting",
+      title: "매입 서류 확인 대기",
+      cause: `${unverified.join(", ")} 자동 대조 결과가 없습니다.`,
+      restricted: "확인이 끝날 때까지 일반·조건부 선적 승인을 보류합니다.",
+      fix: "회계가 아래 서류에서 원본을 대조하고 확인 완료를 누릅니다.",
+      evidence: [`조회 VIN ${v.vin} · 매입 서류 VIN ${p.documentVin}`, ...unverified],
+    });
+  }
+
   // 매입 서류 누락. 거래 실재를 증명하는 서류라 조건부 대상이 아니다.
   // 올라온 목록만 보지 않고, 거래 유형별 필수 목록에서 출발해 빠진 것을 찾는다.
   const missingDocs = missingDocsOf(v).map((name) => ({ name }));
@@ -264,6 +276,34 @@ function review(v: Vehicle): Issue[] {
     });
   }
   return out;
+}
+
+export function unverifiedDocsOf(v: Vehicle) {
+  const p = v.purchase;
+  return BASE_DOCS[p.counterpartyType].filter((name) =>
+    p.documents.some((d) => d.name === name && d.status === "uploaded"));
+}
+
+export function awaitingInvoiceReview(v: Vehicle) {
+  const { taxInvoice, invoiceReview: review } = v.purchase;
+  return taxInvoice === "missing" && !!review?.reason && !review.rejection && !review.confirmedAt;
+}
+
+export function needsManufactureDate(v: Vehicle) {
+  return v.purchase.deductionMethod === "usedCarSpecial" && (!v.manufacturedAt || v.manufacturedAt > v.purchase.purchasedAt);
+}
+
+export function specialPendingReasons(v: Vehicle): string[] {
+  const p = v.purchase;
+  if (p.deductionMethod !== "usedCarSpecial") return [];
+  const reasons = [];
+  if (missingDocsOf(v).length || unverifiedDocsOf(v).length) reasons.push("필수 서류");
+  if (p.documentVin !== v.vin) reasons.push("매입 서류 VIN");
+  if (p.ownerType === "leaseCapital" ? !p.leaseConsent : p.counterpartyName !== p.registeredOwner && !p.ownerConfirmed) reasons.push("소유권");
+  if (needsManufactureDate(v)) reasons.push("제작일");
+  if (!v.exportDeclaration.acceptedAt || v.stage) reasons.push("수출신고 수리일");
+  else if (v.exportDeclaration.vin !== v.vin) reasons.push("신고서 VIN");
+  return reasons;
 }
 
 // 필수 목록에 있는데 올라오지 않은 서류 + 목록에 '없음'으로 표시된 서류
@@ -306,8 +346,8 @@ function pendingInvoice(v: Vehicle, settings: ControlSettings): Issue[] {
       code: "INVOICE_PENDING",
       level: "conditional",
       title: "매입 세금계산서 발행 대기",
-      cause: `${who}가 월합계 세금계산서를 아직 발행하지 않았습니다.${v.stage ? "" : " 조회·서류·수출신고는 모두 확인됐습니다."}`,
-      restricted: "미수취 매입세액 한도 안에서만 조건부 승인할 수 있습니다.",
+      cause: `${who}가 월합계 세금계산서를 아직 발행하지 않았습니다.`,
+      restricted: "다른 선적 요건을 충족하고 수취 기한이 지나지 않은 경우에만 한도 내 조건부 승인이 가능합니다.",
       fix: `조건부로 승인하면 세금계산서가 홈택스에서 매칭될 때까지 매입세액 ${won(vat)}이 한도에서 차감됩니다.`,
       owner: "sales",
       amount: vat,
@@ -327,6 +367,19 @@ function account(v: Vehicle): Issue[] {
   // R3 공제 근거 부족
   if (p.deductionMethod === "general" && p.taxInvoice === "missing") {
     const vat = inputVat(p.amount);
+    const request = p.invoiceReview;
+    if (!request?.confirmedAt) {
+      const submitted = awaitingInvoiceReview(v);
+      out.push({
+        code: "INVOICE_REVIEW", level: "review", owner: submitted ? "accounting" : "sales",
+        title: submitted ? "세금계산서 발행 불가 확인" : "발행 불가 사유 보완",
+        cause: request?.reason || "영업이 발행 불가 사유를 입력해야 합니다.",
+        restricted: `회계 확인 전까지 선적 승인과 매입세액 ${won(vat)} 판정을 보류합니다.`,
+        fix: submitted ? "회계가 근거를 확인하고 공제 제외를 승인하거나 반려합니다." : "사유를 보완해 다시 요청하거나 월합계 발행 예정으로 정정하세요.",
+        amount: vat, evidence: [p.counterpartyName, `매입가 ${won(p.amount)}`, `요청 ${request?.requestedAt ?? "없음"}`],
+      });
+      return out;
+    }
     out.push({
       code: "R3",
       level: "account",
@@ -336,13 +389,13 @@ function account(v: Vehicle): Issue[] {
       fix: "적격 세금계산서가 확인되면 공제 대상으로 돌아갑니다. 부가세 마감의 공제 제외액에서 금액을 봅니다.",
       owner: "accounting",
       amount: vat,
-      evidence: [`공제 제외 매입세액 = ${won(p.amount)} × 10/110 = ${won(vat)}`, "부가가치세법 제39조 (세금계산서 미수취 시 불공제)"],
+      evidence: [`회계 확인 ${request.confirmedAt} · ${request.reason}`, `공제 제외 매입세액 = ${won(p.amount)} × 10/110 = ${won(vat)}`, "부가가치세법 제39조 (세금계산서 미수취 시 불공제)"],
     });
   }
 
   // R5 중고차 의제매입세액공제 특례 제외
-  // 수리일이 없으면 특례 판정을 할 수 없다 (판정 대기). 선적은 NOT_ACCEPTED가 막는다.
-  if (p.deductionMethod === "usedCarSpecial" && v.exportDeclaration.acceptedAt) {
+  // 특례 근거가 모두 확인되어야 제작일부터 수리일까지의 기간을 판정한다.
+  if (p.deductionMethod === "usedCarSpecial" && !specialPendingReasons(v).length) {
     const months = monthsBetween(v.manufacturedAt, v.exportDeclaration.acceptedAt);
     if (months < 12) {
       const credit = Math.round((p.amount * 10) / 110);

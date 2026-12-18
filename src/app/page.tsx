@@ -130,15 +130,6 @@ export default function VehicleWorkPage() {
       s?.key !== key ? { key, dir: 1 } : s.dir === 1 ? { key, dir: -1 } : null,
     );
 
-  // 역할을 '회계'로 바꾸면 회계 확인이 필요한 차량만 기본으로 보여준다. (렌더 중 이전 값과 비교해 조정)
-  const [prevRole, setPrevRole] = useState(role);
-  if (role !== prevRole) {
-    setPrevRole(role);
-    setFilter(role === "accounting" ? "accounting" : "all");
-    setSelected(new Set());
-    setSort(null);
-  }
-
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 3500);
@@ -237,6 +228,44 @@ export default function VehicleWorkPage() {
 
   return (
     <div className="space-y-4">
+      {isAcc && (
+        <section className="flex items-center gap-4">
+          <h2 className="font-semibold">회계 업무</h2>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                [
+                  "accounting",
+                  "내 처리함",
+                  accountingCount,
+                  "회계가 지금 조치할 수 있는 건 (서류·명의·발행 불가 확인, 국내 정정과 조건부 승인 건 매칭)",
+                ],
+                [
+                  "invoiceOpen",
+                  "세금계산서 미수취",
+                  closeSets.invoiceOpen.size,
+                  "부가세 마감의 '증빙 미수취'와 같은 차량. 매입처 발행을 기다리는 건 포함",
+                ],
+                [
+                  "zeroUnsure",
+                  "영세율 근거 미확정",
+                  closeSets.zeroUnsure.size,
+                  "부가세 마감의 '영세율 근거 미확정'과 같은 차량. 대부분 영업 수정 대기",
+                ],
+              ] as const
+            ).map(([k, label, n, hint]) => (
+              <button
+                key={k}
+                onClick={() => setFilter(filter === k ? "all" : k)}
+                title={hint}
+                className={`rounded-md border px-3 py-1.5 ${filter === k ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-200"}`}
+              >
+                {label} <b>{n}</b>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="flex items-baseline gap-2">
         <h2 className="font-semibold text-slate-900">선적 상태</h2>
         <span className="text-sm text-slate-500">
@@ -337,41 +366,7 @@ export default function VehicleWorkPage() {
             </div>
           )}
         </div>
-        {isAcc ? (
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                [
-                  "accounting",
-                  "내 처리함",
-                  accountingCount,
-                  "회계가 지금 조치할 수 있는 건 (명의 확인·국내 정정 확인·조건부로 나간 차량의 매칭)",
-                ],
-                [
-                  "invoiceOpen",
-                  "세금계산서 미수취",
-                  closeSets.invoiceOpen.size,
-                  "부가세 마감의 '증빙 미수취'와 같은 차량. 매입처 발행을 기다리는 건 포함",
-                ],
-                [
-                  "zeroUnsure",
-                  "영세율 근거 미확정",
-                  closeSets.zeroUnsure.size,
-                  "부가세 마감의 '영세율 근거 미확정'과 같은 차량. 대부분 영업 수정 대기",
-                ],
-              ] as const
-            ).map(([k, label, n, hint]) => (
-              <button
-                key={k}
-                onClick={() => setFilter(filter === k ? "all" : k)}
-                title={hint}
-                className={`rounded-md border px-3 py-1.5 ${filter === k ? "border-violet-600 bg-violet-50 text-violet-800" : "border-slate-200"}`}
-              >
-                {label} <b>{n}</b>
-              </button>
-            ))}
-          </div>
-        ) : (
+        {!isAcc && (
           <button
             onClick={() =>
               setFilter(filter === "accounting" ? "all" : "accounting")
@@ -559,8 +554,8 @@ export default function VehicleWorkPage() {
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-slate-50 text-xs text-slate-500">
               <tr>
-                <th className="w-8 px-3 py-2">
-                  {role === "sales" && (
+                {!isAcc && (
+                  <th className="w-8 px-3 py-2">
                     <input
                       type="checkbox"
                       checked={allChecked}
@@ -575,8 +570,8 @@ export default function VehicleWorkPage() {
                       }
                       title="보이는 차량 중 승인 가능·조건부 전체 선택"
                     />
-                  )}
-                </th>
+                  </th>
+                )}
                 <th className="px-2 py-2 text-left font-normal">상태</th>
                 <th className="px-2 py-2 text-left font-normal">차량</th>
                 <th className="px-2 py-2 text-left font-normal">VIN</th>
@@ -642,7 +637,7 @@ export default function VehicleWorkPage() {
                     onClick={() => setOpenId(r.v.id)}
                     className={`cursor-pointer hover:bg-slate-50 ${openId === r.v.id ? "bg-slate-100" : ""}`}
                   >
-                    <td
+                    {!isAcc && <td
                       className="px-3 py-2"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -657,7 +652,7 @@ export default function VehicleWorkPage() {
                             : undefined
                         }
                       />
-                    </td>
+                    </td>}
                     <td className="px-2 py-2">
                       <StatusBadge status={r.status} />
                     </td>
@@ -768,7 +763,7 @@ export default function VehicleWorkPage() {
         </div>
 
         {openRow && (
-          <VehicleDrawer
+          <VehicleDrawer key={openRow.v.id}
             row={openRow}
             onClose={() => setOpenId(null)}
             notify={setToast}

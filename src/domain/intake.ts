@@ -15,6 +15,7 @@ export interface PurchaseForm {
   purchasedAt: string;
   // 매매상사·경매장만: 월합계로 발행 예정 / 발행되지 않는 거래. 개인 매입은 세금계산서 대상이 아니다.
   taxInvoice: "pending" | "missing";
+  missingReason?: string;
   docs: string[]; // 첨부한 필수 서류
 }
 
@@ -44,13 +45,13 @@ export const deductionOf = (t: CounterpartyType) => (t === "individual" ? "usedC
 export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: string }[] {
   const vat = inputVat(f.amount || 0);
   if (f.counterpartyType === "individual") {
-    return [{ tone: "ok", text: "개인 매입이라 세금계산서 대상이 아닙니다. 중고차 특례(매입가 × 10/110)로 공제하고, 수출신고 수리 후 제작 1년 미만이면 제외됩니다." }];
+    return [{ tone: "ok", text: "개인 매입이라 세금계산서 대상이 아닙니다. 필수 서류·명의·제작일·수출신고 수리일을 확인한 뒤 특례 공제 여부를 판정합니다." }];
   }
   if (f.taxInvoice === "missing") {
     return [
       {
         tone: "warn",
-        text: `일반 공제 대상인데 세금계산서가 발행되지 않는 거래입니다. 매입세액 ${vat.toLocaleString("ko-KR")}원은 공제 제외액에 들어갑니다. 선적은 별도로 판정합니다.`,
+        text: `일반 공제 대상인데 세금계산서가 발행되지 않는 거래입니다. 회계가 발행 불가 사유를 확인할 때까지 선적 승인과 매입세액 ${vat.toLocaleString("ko-KR")}원 판정을 보류합니다.`,
       },
     ];
   }
@@ -66,6 +67,7 @@ export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: str
 
 export function missingPurchaseFields(f: PurchaseForm): string[] {
   const out: string[] = [];
+  if (f.counterpartyType !== "individual" && f.taxInvoice === "missing" && !f.missingReason?.trim()) out.push("발행 불가 사유");
   if (!f.vin) out.push("VIN");
   if (!f.counterpartyName.trim()) out.push("매입처");
   if (!(f.amount > 0)) out.push("매입가");
@@ -98,7 +100,7 @@ export function vehicleFromPurchase(
     vin: f.vin,
     model: f.model,
     year: f.year,
-    manufacturedAt: `${f.year}-01-15`,
+    manufacturedAt: "", // 연식으로 제작일을 추정하지 않는다.
     purchase: {
       counterpartyType: f.counterpartyType,
       counterpartyName: f.counterpartyName.trim(),
@@ -110,6 +112,8 @@ export function vehicleFromPurchase(
       purchasedAt: f.purchasedAt,
       deductionMethod: deductionOf(f.counterpartyType),
       taxInvoice: individual ? "none" : f.taxInvoice,
+      invoiceReview: !individual && f.taxInvoice === "missing" && f.missingReason?.trim()
+        ? { reason: f.missingReason.trim(), requestedAt: registeredAt } : undefined,
       documents: BASE_DOCS[f.counterpartyType].map((name) => ({ name, status: f.docs.includes(name) ? "uploaded" : "missing" })),
     },
     lookup,

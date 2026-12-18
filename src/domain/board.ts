@@ -1,6 +1,6 @@
 import { OWNERSHIP_DOCS } from "./checklist";
 import { invoiceDueOf } from "./limit";
-import { inputVat } from "./rules";
+import { awaitingInvoiceReview, inputVat, needsManufactureDate, specialPendingReasons, unverifiedDocsOf } from "./rules";
 import type { Approval, Evaluation, Vehicle } from "./types";
 
 // 화면에 보이는 상태. 규칙(rules.ts)의 선적 판정은 그대로 두고, "누구 차례인가"로 나눠 보여준다.
@@ -34,6 +34,8 @@ export interface Rejection {
 
 export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | undefined {
   if (status !== "salesFix") return undefined;
+  const rejection = v.purchase.invoiceReview?.rejection;
+  if (rejection) return { what: "발행 불가 확인", ...rejection };
   const r = v.purchase.ownerReview;
   if (r?.rejectedReason) return { what: "명의 확인", reason: r.rejectedReason, at: r.rejectedAt ?? "" };
   const d = v.sale.domesticRejected;
@@ -45,9 +47,9 @@ export function rejectionOf(v: Vehicle, status: DisplayStatus): Rejection | unde
 // - 회계 확인 중: 명의 확인, 국내 판매 정정 확인
 // - 영업이 올린 서류 확인 (명의 서류는 요청이 들어와야 회계 차례라 제외)
 // - 세금계산서 대기로 나간 차량의 홈택스 매칭
-// R5 특례 공제 제외·현금 매입 불공제는 규칙이 계산한 확정 사실이라 할 일이 아니다. ② 부가세 마감에서 금액으로 모아 본다.
 export function needsAccounting(v: Vehicle, status: DisplayStatus, approval?: Approval): boolean {
-  if (status === "accountingCheck") return true;
+  if (status === "accountingCheck" || awaitingInvoiceReview(v)) return true;
+  if (needsManufactureDate(v)) return true;
   if (v.purchase.documents.some((d) => d.status === "uploaded" && !OWNERSHIP_DOC_NAMES.has(d.name))) return true;
   return !!approval && approval.type === "conditional" && v.purchase.taxInvoice === "pending";
 }
@@ -67,6 +69,9 @@ export function accountingFocus(v: Vehicle, e: Evaluation): AccountingFocus {
   const taxOf = (code: string) => e.issues.find((i) => i.code === code)?.amount;
   if (r && !r.rejectedReason && !p.ownerConfirmed) return { date: r.plannedShipDate, label: `선적 예정 ${r.plannedShipDate}` };
   if (v.sale.domesticClaim && !v.sale.domesticClaim.confirmedAt) return { label: "국내 정정 확인", amount: taxOf("DOMESTIC_CLAIM") };
+  if (awaitingInvoiceReview(v)) return { label: "발행 불가 확인", amount: inputVat(p.amount) };
+  if (unverifiedDocsOf(v).length) return { label: "매입 서류 확인", amount: inputVat(p.amount) };
+  if (specialPendingReasons(v).length) return { label: "특례 판정 대기", amount: inputVat(p.amount) };
   if (p.deductionMethod === "general" && p.taxInvoice === "pending") {
     const due = invoiceDueOf(v);
     return { date: due, label: `수취 기한 ${due}`, amount: inputVat(p.amount) };
