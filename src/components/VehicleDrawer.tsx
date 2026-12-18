@@ -64,6 +64,66 @@ export function VehicleDrawer({
   const { uploadDoc, verifyDoc, resolveSample, setManufacturedAt } = useErpStore();
   const pendingReasons = specialPendingReasons(v);
   const [date, setDate] = useState("");
+  const review = role === "accounting" ? row.review?.issue : undefined;
+  const reviewDocs = review?.code === "DOC_UNVERIFIED";
+  const documents = (
+    <section>
+      <h3 className="mb-2 font-medium">서류</h3>
+      <ul className="space-y-1">
+        {v.purchase.documents.map((d) => {
+          return (
+            <li
+              key={d.name}
+              className="flex items-center justify-between gap-2"
+            >
+              <span>{d.name}</span>
+              <span className="flex items-center gap-2 text-xs">
+                {DOC_STATUS[d.status]}
+                {d.status === "missing" && role !== "accounting" && (
+                  <button
+                    onClick={() => uploadDoc(v.id, d.name)}
+                    className="rounded border border-slate-300 px-2 py-0.5 hover:bg-slate-100"
+                  >
+                    올리기
+                  </button>
+                )}
+                {d.status === "uploaded" && role === "accounting" && (
+                  <button
+                    onClick={() => {
+                      verifyDoc(v.id, d.name);
+                      notify(`${d.name} 확인 완료`);
+                    }}
+                    className="rounded bg-slate-900 px-2 py-0.5 text-white"
+                  >
+                    확인 완료
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+        <li className="flex items-center justify-between gap-2">
+          <span>매입 세금계산서</span>
+          <span className="flex items-center gap-2 text-xs">
+            {INVOICE_STATUS(v, today)}
+            {v.purchase.invoiceNumber && <span>{v.purchase.invoiceNumber}</span>}
+          </span>
+        </li>
+      </ul>
+      {v.purchase.taxInvoice === "pending" && role !== "accounting" && (
+        <p className="mt-2 text-xs text-slate-500">
+          세금계산서는 매입처가 홈택스로 발행합니다. 들어오면 회계가
+          매칭합니다.
+        </p>
+      )}
+      {v.purchase.documents.some((d) => d.status === "uploaded") &&
+        role !== "accounting" && (
+          <p className="mt-2 text-xs text-slate-500">
+            올라온 서류는 회계가 [확인 완료]를 눌러야 확인이 끝납니다.
+          </p>
+        )}
+    </section>
+  );
 
   return (
     <aside className="flex h-[calc(100vh-200px)] w-[460px] shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
@@ -121,12 +181,8 @@ export function VehicleDrawer({
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
-        {role === "accounting" && !v.sample && (
-          <Link className="block rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 font-medium text-teal-900"
-            href={`/settlement?vehicle=${v.id}`}>
-            {v.id} 지급·입금 및 증빙 정산 →
-          </Link>
-        )}
+        {review && <IssueCard key={review.code} issue={review} row={row} role={role} notify={notify} />}
+        {reviewDocs && documents}
         {v.sample && (
           <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-900">
             <div className="font-medium">
@@ -208,7 +264,7 @@ export function VehicleDrawer({
           </section>
         )}
 
-        {e.issues.filter((i) => !(role === "sales" && i.code === "INVOICE_DRAFT")).map((i) => (
+        {e.issues.filter((i) => i !== review && !(role === "sales" && i.code === "INVOICE_DRAFT")).map((i) => (
           <IssueCard
             key={i.code}
             issue={i}
@@ -217,6 +273,13 @@ export function VehicleDrawer({
             notify={notify}
           />
         ))}
+
+        {role === "accounting" && !v.sample && (
+          <Link className="block text-sm font-medium text-teal-800 underline underline-offset-2"
+            href={`/settlement?vehicle=${v.id}${v.purchase.taxInvoice === "pending" ? "&view=invoices" : ""}`}>
+            {v.id} 지급·입금 및 증빙 정산 →
+          </Link>
+        )}
 
         {v.stage !== "invoiceDraft" && (
           <section>
@@ -346,62 +409,7 @@ export function VehicleDrawer({
           </section>
         )}
 
-        <section>
-          <h3 className="mb-2 font-medium">서류</h3>
-          <ul className="space-y-1">
-            {v.purchase.documents.map((d) => {
-              return (
-                <li
-                  key={d.name}
-                  className="flex items-center justify-between gap-2"
-                >
-                  <span>{d.name}</span>
-                  <span className="flex items-center gap-2 text-xs">
-                    {DOC_STATUS[d.status]}
-                    {d.status === "missing" && role !== "accounting" && (
-                      <button
-                        onClick={() => uploadDoc(v.id, d.name)}
-                        className="rounded border border-slate-300 px-2 py-0.5 hover:bg-slate-100"
-                      >
-                        올리기
-                      </button>
-                    )}
-                    {d.status === "uploaded" && role === "accounting" && (
-                      <button
-                        onClick={() => {
-                          verifyDoc(v.id, d.name);
-                          notify(`${d.name} 확인 완료`);
-                        }}
-                        className="rounded bg-slate-900 px-2 py-0.5 text-white"
-                      >
-                        확인 완료
-                      </button>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-            <li className="flex items-center justify-between gap-2">
-              <span>매입 세금계산서</span>
-              <span className="flex items-center gap-2 text-xs">
-                {INVOICE_STATUS(v, today)}
-                {v.purchase.invoiceNumber && <span>{v.purchase.invoiceNumber}</span>}
-              </span>
-            </li>
-          </ul>
-          {v.purchase.taxInvoice === "pending" && role !== "accounting" && (
-            <p className="mt-2 text-xs text-slate-500">
-              세금계산서는 매입처가 홈택스로 발행합니다. 들어오면 회계가
-              매칭합니다.
-            </p>
-          )}
-          {v.purchase.documents.some((d) => d.status === "uploaded") &&
-            role !== "accounting" && (
-              <p className="mt-2 text-xs text-slate-500">
-                올라온 서류는 회계가 [확인 완료]를 눌러야 확인이 끝납니다.
-              </p>
-            )}
-        </section>
+        {!reviewDocs && documents}
 
         <section>
           <h3 className="mb-2 font-medium">처리 이력</h3>
@@ -692,7 +700,7 @@ function IssueCard({
               onClick={() => notify(confirmOwner(v.id).message)}
               className="rounded bg-slate-900 px-3 py-1 text-white"
             >
-              확인
+              명의 확인
             </button>
             <button
               onClick={() => {
@@ -740,7 +748,9 @@ function IssueCard({
         </div>
         <div>
           <dt className="inline text-slate-500">해결 </dt>
-          <dd className="inline">{issue.fix}</dd>
+          <dd className="inline">{role === "accounting" && issue.owner === "accounting" && issue.code === "OWNER_MISMATCH"
+            ? "제출 서류를 대조하고 명의를 확인하거나 보완 사유를 적어 반려하세요."
+            : issue.fix}</dd>
         </div>
       </dl>
       {issue.level === "block" && (

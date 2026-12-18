@@ -28,7 +28,8 @@ function SettlementRoute() {
 
 function Workspace({ vehicle, view }: { vehicle: string | null; view: string | null }) {
   const { vehicles, approvals, role, settings, receiveInvoices, matchInvoices } = useErpStore();
-  const [filter, setFilter] = useState(view === "conditional" || view === "invoices" ? view : "all");
+  // 단건 링크는 매칭이 끝나도 같은 차량의 처리 결과가 남아야 한다.
+  const [filter, setFilter] = useState(!vehicle && (view === "conditional" || view === "invoices") ? view : "all");
   const [query, setQuery] = useState(vehicle ?? "");
   const [selected, setSelected] = useState(vehicle);
   const [message, notify] = useState("");
@@ -54,9 +55,15 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
     { key: "issues", label: "대조 보류", items: rows.filter(r => r.state === "대조 보류") },
   ];
   const card = cards.find(c => c.key === filter);
-  const filtered = card ? rows.filter(card.includes) : tabs.find(t => t.key === filter)!.items;
+  const tab = tabs.find(t => t.key === filter);
+  const filtered = card ? rows.filter(card.includes) : tab?.items ?? rows;
   const visible = filtered.filter(r => matchesQuery(r.v, query));
-  const active = visible.find(r => r.v.id === selected) ?? visible[0];
+  const paymentFilter = filter === "payable" || filter === "receivable";
+  const invoiceFirst = filter === "conditional" || filter === "invoices" || filter === "issues"
+    || (filter === "all" && view === "invoices" && query === vehicle);
+  // 전액 기록으로 필터에서 빠져도 사용자가 다른 차량을 선택할 때까지 같은 대상을 유지한다.
+  const active = (paymentFilter ? rows : visible).find(r => r.v.id === selected) ?? visible[0];
+  const outsideList = active && !visible.includes(active);
   const waiting = visible.filter(r => r.state === "수취 대기");
   const ready = visible.filter(r => r.state === "일치");
   const changeFilter = (key: string) => {
@@ -71,6 +78,14 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
       notify(matchInvoices(ready.map(r => r.v.id)).message);
     }
   };
+
+  const payment = active && (
+    <PaymentPanel key={filter + active.v.id} v={active.v} preferReceipt={filter === "receivable"}
+      onRecorded={message => {
+        setSelected(active.v.id);
+        notify(message);
+      }} />
+  );
 
   return (
     <div className="space-y-4 text-sm tabular-nums">
@@ -106,8 +121,8 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
               onChange={e => { setQuery(e.target.value); setSelected(null); notify(""); }} />
           </div>
           <div className="flex flex-wrap items-center gap-2 border-y border-slate-200 px-3 py-2 text-xs">
-            <span className="mr-auto font-medium">{card?.label ?? "현재 목록"} · {visible.length}대</span>
-            {editable && <>
+            <span className="mr-auto font-medium">{query ? "검색 결과" : card?.label ?? tab?.label} · {visible.length}대</span>
+            {editable && visible.length > 1 && <>
               <button className={button} disabled={!waiting.length}
                 onClick={() => notify(receiveInvoices(waiting.map(r => r.v.id)).message)}>
                 수취 자료 {waiting.length}건 불러오기 (모의)
@@ -134,15 +149,20 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
                 ))}
               </tbody>
             </table>
-            {!active && <div className="p-10 text-center text-slate-500">해당 차량이 없습니다. <button className="text-teal-800 underline" onClick={() => changeFilter("all")}>전체 보기</button></div>}
+            {visible.length === 0 && <div className="p-10 text-center text-slate-500">해당 차량이 없습니다. <button className="text-teal-800 underline" onClick={() => changeFilter("all")}>전체 보기</button></div>}
           </div>
         </section>
         {active && <aside className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
-          <h2 className="font-semibold">{active.v.id} · {active.v.model}
-            {active.b.complete && <span className="float-right text-xs text-teal-800">대금 정산 완료</span>}
+          <h2 className="flex flex-wrap items-center justify-between gap-1 font-semibold">{active.v.id} · {active.v.model}
+            {active.b.complete && <span className="text-xs text-teal-800">대금 정산 완료</span>}
           </h2>
-          <PaymentPanel key={active.v.id} v={active.v} notify={notify} />
-          <div className="space-y-2 border-t border-slate-200 pt-4">
+          {outsideList && (
+            <p className="rounded bg-teal-50 px-3 py-2 text-xs text-teal-900">
+              {filter === "payable" ? "지급" : "입금"}을 완료해 목록에서 빠졌습니다. 다른 차량은 목록에서 선택하세요.
+            </p>
+          )}
+          {!invoiceFirst && payment}
+          <div className={invoiceFirst ? "space-y-2" : "space-y-2 border-t border-slate-200 pt-4"}>
             <h3 className="flex justify-between font-semibold">매입 세금계산서 <span>{active.state}</span></h3>
             {active.v.purchase.taxInvoice === "pending" ? <>
               <p className="text-xs text-slate-600">매입세액 {won(active.vat)} · 수취 기한 {invoiceDueOf(active.v)}</p>
@@ -158,16 +178,21 @@ function Workspace({ vehicle, view }: { vehicle: string | null; view: string | n
           <div className="flex justify-between border-t border-slate-200 pt-3 text-xs text-slate-600">
             <span>조건부 승인 잔여 한도</span><b>{won(limitUsage(vehicles, approvals, settings).available)}</b>
           </div>
+          {invoiceFirst && <div className="border-t border-slate-200 pt-4">{payment}</div>}
         </aside>}
       </div>
     </div>
   );
 }
 
-function PaymentPanel({ v, notify }: { v: Vehicle; notify: (m: string) => void }) {
+function PaymentPanel({ v, preferReceipt, onRecorded }: {
+  v: Vehicle;
+  preferReceipt: boolean;
+  onRecorded: (message: string) => void;
+}) {
   const { role, recordPayment } = useErpStore();
   const b = balances(v);
-  const [kind, setKind] = useState<PaymentKind>(b.payable ? "paid" : "received");
+  const [kind, setKind] = useState<PaymentKind>(b.payable && !preferReceipt ? "paid" : "received");
   const [input, setInput] = useState("");
   const paying = kind === "paid";
   const left = (paying ? b.payable : b.receivable) ?? 0;
@@ -175,6 +200,7 @@ function PaymentPanel({ v, notify }: { v: Vehicle; notify: (m: string) => void }
   const valid = /^\d+$/.test(input) && Number.isSafeInteger(amount) && amount > 0 && amount <= left;
   return (
     <div className="space-y-3 text-xs">
+      <h3 className="text-sm font-semibold">대금 정산</h3>
       <div className="space-y-1">
         <p>매입 · {v.purchase.counterpartyName}</p>
         <p>매출 · {v.sale.buyer || "미확정"} {b.sale !== null && (v.sale.domesticClaim ? "(부가세 포함)" : "(원화 환산)")}</p>
@@ -191,7 +217,7 @@ function PaymentPanel({ v, notify }: { v: Vehicle; notify: (m: string) => void }
           e.preventDefault();
           if (!valid) return;
           const result = recordPayment(v.id, kind, amount);
-          notify(result.message);
+          onRecorded(result.message);
           if (result.ok) {
             setInput("");
             if (amount === left) setKind(paying ? "received" : "paid");
