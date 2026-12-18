@@ -1,9 +1,11 @@
 import type { NextConfig } from "next";
 
+// 과제 지시: 백엔드·DB·실제 API 없이 구현한다.
+// 서버 기능을 쓰지 않고 정적 파일(out/)로 내보내는 SPA로 동작한다.
+// Next 16 문서: static export는 cacheComponents·partialPrefetching을 아직 지원하지 않으므로 끈다.
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  output: "export",
+  images: { unoptimized: true },
   turbopack: {
     rules: {
       "*.css": {
