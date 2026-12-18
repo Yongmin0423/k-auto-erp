@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { can, ROLE_LABEL, type Role } from "@/domain/permissions";
+import { can, isAccountingView, ROLE_LABEL, type Role } from "@/domain/permissions";
 import { activeOwnerReview, isAttached, ownerRequestBlock, ownershipChecklist, ownershipDocs, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
@@ -51,7 +51,7 @@ export function VehicleDrawer({
   const openDocument = (name: string, request = false) => setPreview({ name, request });
   const pendingReasons = specialPendingReasons(v);
   const [date, setDate] = useState("");
-  const review = role === "accounting" ? row.review?.issue : undefined;
+  const review = isAccountingView(role) ? row.review?.issue : undefined;
   const reviewDocs = review?.code === "DOC_UNVERIFIED";
   const locked = !!approval || !!v.shipment;
   const documents = <PurchaseDocuments v={v} locked={locked} openDoc={openDocument} notify={notify} />;
@@ -198,7 +198,7 @@ export function VehicleDrawer({
           </section>
         )}
 
-        {e.issues.filter((i) => i !== review && !(role === "sales" && i.code === "INVOICE_DRAFT")).map((i) => (
+        {e.issues.filter((i) => i !== review && !(!isAccountingView(role) && i.code === "INVOICE_DRAFT")).map((i) => (
           <IssueCard
             key={i.code}
             issue={i}
@@ -516,7 +516,7 @@ function IssueCard({
   } else if (issue.code === "INVOICE_REVIEW") {
     const primary = "rounded bg-slate-900 px-3 py-1 text-white";
     const secondary = "rounded border border-slate-300 bg-white px-3 py-1";
-    if (role !== issue.owner) actions = notMine(issue.owner === "accounting" ? "회계" : "영업");
+    if (role !== issue.owner) actions = notMine(OWNER_LABEL[issue.owner]);
     else if (can(role, "decideInvoiceReview")) actions = (
       <>
         <button className={primary} onClick={() => notify(reviewInvoice(v.id, "confirm").message)}>확인 후 공제 제외</button>
@@ -684,7 +684,7 @@ function IssueCard({
         </div>
         <div>
           <dt className="inline text-slate-500">해결 </dt>
-          <dd className="inline">{role === "accounting" && issue.owner === "accounting" && issue.code === "OWNER_MISMATCH"
+          <dd className="inline">{isAccountingView(role) && issue.owner === "accounting" && issue.code === "OWNER_MISMATCH"
             ? "제출 서류를 대조하고 명의를 확인하거나 보완 사유를 적어 반려하세요."
             : issue.fix}</dd>
         </div>

@@ -2,7 +2,7 @@ import { activeOwnerReview, COUNTERPARTY_LABEL, PRIOR_PENDING_VAT } from "./chec
 import { CURRENT_TAX_PERIOD, LOAD_ALERT_DAYS, loadDeadlines, taxPeriodOf } from "./shipment";
 import { invoiceDueOf } from "./limit";
 import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unverifiedDocsOf, zeroRateEvidence } from "./rules";
-import type { Approval, ControlSettings, SettingsChange, TimelineEvent, Vehicle } from "./types";
+import type { Approval, ControlSettings, Evaluation, SettingsChange, TimelineEvent, Vehicle } from "./types";
 
 // ③ 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
 //   2. 부가세가 새지 않나?        → 매입세액: 공제 대상 / 증빙 미매칭 / 공제 제외
@@ -14,7 +14,7 @@ import type { Approval, ControlSettings, SettingsChange, TimelineEvent, Vehicle 
 export const PERIOD = { label: "2026년 2기 확정신고 (7~12월)", filingDue: "2027-01-25" };
 
 // 감사에서 설명해야 하는 처리 = 사람이 규칙의 결과를 바꾸거나 예외를 허용한 기록
-export const EXCEPTION_ACTIONS = [
+const EXCEPTION_ACTIONS = [
   "조건부 승인",
   "발행 불가 요청",
   "발행 불가 확인",
@@ -78,7 +78,9 @@ export interface CardLine {
 export type CardKey = "deductible" | "pending" | "excluded" | "r2";
 
 // 금액 집계. ① 화면의 회계 필터와 ③ 부가세 마감이 같은 차량 집합을 쓰도록 이 함수 하나로 계산한다.
-export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], settings: ControlSettings) {
+// 이미 판정한 결과(evaluations)를 넘기면 다시 판정하지 않고 그대로 쓴다. 같은 입력이면 결과는 같다.
+export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], settings: ControlSettings,
+  evaluations?: ReadonlyMap<string, Evaluation>) {
   const approvalOf = new Map(approvals.map((a) => [a.vehicleId, a]));
   const byId = new Map(vehicles.map((v) => [v.id, v]));
 
@@ -107,7 +109,7 @@ export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], setting
     v.purchase.counterpartyType === "individual" ? "개인 매입 (중고차 특례)" : `${v.purchase.counterpartyName} (${COUNTERPARTY_LABEL[v.purchase.counterpartyType]})`;
 
   for (const v of vehicles) {
-    const e = evaluate(v, settings, vehicles);
+    const e = evaluations?.get(v.id) ?? evaluate(v, settings, vehicles);
     const p = v.purchase;
 
     if (v.stage || (v.sale.domesticClaim?.exportDraft && !v.sale.domesticClaim.confirmedAt)) {

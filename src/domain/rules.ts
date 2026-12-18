@@ -17,7 +17,7 @@ const HARD_GATE_TEXT = "이 차단은 대표·관리자 권한으로도 해제�
 const fullVin = (vin: string) => vin || "(없음)";
 
 // 같은 차량이 두 번 선적되지 않게: 이 VIN을 가진 다른 차량
-export function duplicatesOf(v: Vehicle, all: Vehicle[]): Vehicle[] {
+function duplicatesOf(v: Vehicle, all: Vehicle[]): Vehicle[] {
   return all.filter((x) => x.id !== v.id && x.vin === v.vin);
 }
 

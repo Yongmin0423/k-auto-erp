@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { can } from "@/domain/permissions";
+import { can, isAccountingView } from "@/domain/permissions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApproveDialog } from "@/components/ApproveDialog";
 import { BlListDialog } from "@/components/BlListDialog";
@@ -119,10 +119,8 @@ export default function VehicleWorkPage() {
     loads,
     closeSets,
   } = useBoard();
-  const isAcc = role === "accounting";
-  const [filter, setFilter] = useState<Filter>(
-    role === "accounting" ? "accounting" : "all",
-  );
+  const isAcc = isAccountingView(role);
+  const [filter, setFilter] = useState<Filter>(isAcc ? "accounting" : "all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);

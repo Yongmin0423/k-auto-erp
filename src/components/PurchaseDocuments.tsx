@@ -1,5 +1,5 @@
 import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isAttached, isBaseDoc, isVerified, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
-import { can } from "@/domain/permissions";
+import { can, isAccountingView } from "@/domain/permissions";
 import { dday } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import type { DocItem, Vehicle } from "@/domain/types";
@@ -85,7 +85,7 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
       {extra.length > 0 && group(`추가 서류 · ${OWNERSHIP_REASON_LABEL[p.ownershipReason ?? "proxy"]}`,
         `매도인(${p.counterpartyName})과 등록상 소유자(${p.registeredOwner})가 달라 매도 권한을 확인합니다.`, extra)}
       <p className="rounded bg-slate-50 p-2 text-xs text-slate-600">
-        {locked ? "승인·선적된 차량의 서류는 조회만 가능합니다." : role === "sales"
+        {locked ? "승인·선적된 차량의 서류는 조회만 가능합니다." : !isAccountingView(role)
           ? "확인 전 서류는 바로 교체할 수 있습니다. 확인 완료된 서류는 교체 요청에 사유를 남기고 새 사본을 올려 주세요."
           : "기본 서류의 이름을 눌러 교체를 요청할 수 있습니다. 명의 서류는 명의 검토에서 반려합니다."}
       </p>

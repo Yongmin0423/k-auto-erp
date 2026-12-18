@@ -41,7 +41,7 @@ export function vinProblem(vin: string, all: Vehicle[]): string | null {
 }
 
 // 매입처 유형으로 정해지는 공제 방식: 개인 매입은 중고차 특례, 매매상사·경매장은 일반 매입세액공제
-export const deductionOf = (t: CounterpartyType) => (t === "individual" ? "usedCarSpecial" : "general");
+const deductionOf = (t: CounterpartyType) => (t === "individual" ? "usedCarSpecial" : "general");
 
 // 결제 수단만으로 오류를 띄우지 않는다. 매입처 × 세금계산서 × 공제 방식의 조합으로 회계 영향을 알려 준다.
 export function purchaseNotes(f: PurchaseForm): { tone: "ok" | "warn"; text: string }[] {

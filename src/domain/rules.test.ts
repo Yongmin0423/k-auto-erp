@@ -714,3 +714,11 @@ describe("표에서 찾고 거르기: 검색·기간·다음 기한", async () =
     });
   });
 });
+
+test("마감 집계는 이미 판정한 결과를 넘겨받아도 직접 판정할 때와 같다", async () => {
+  const { closeBuckets } = await import("./vatClose");
+  const vs = generate();
+  const approvals = [{ vehicleId: "V-004", type: "conditional" as const, at: "2026-12-17 10:00", role: "영업", amount: 2_000_000 }];
+  const evaluations = new Map(vs.map((v) => [v.id, evaluate(v, settings, vs)]));
+  expect(closeBuckets(vs, approvals, settings, evaluations)).toEqual(closeBuckets(vs, approvals, settings));
+});

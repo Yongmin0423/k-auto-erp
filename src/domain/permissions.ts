@@ -52,6 +52,10 @@ export const PERMISSIONS = {
 
 export type Action = keyof typeof PERMISSIONS;
 
+// 권한(can)과 별개로 "어느 역할의 화면을 보여줄지"를 정할 때 쓴다. 처리함·기본 정렬·안내 문구처럼
+// 무엇을 할 수 있느냐가 아니라 무엇을 먼저 보여주느냐의 문제라 권한 표에 넣지 않는다.
+export const isAccountingView = (role: Role) => role === "accounting";
+
 // 화면에서 버튼을 보여줄지, 입력칸을 열지 정할 때 쓴다.
 export function can(role: Role, action: Action): boolean {
   return PERMISSIONS[action].roles.includes(role);

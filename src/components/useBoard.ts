@@ -79,7 +79,7 @@ export function useBoard() {
     const limit = limitUsage(vehicles, approvals, settings);
     const deadlines = invoiceDeadlines(vehicles, approvals, today);
     // ③ 부가세 마감과 같은 차량 집합 (회계 필터 칩용)
-    const b = closeBuckets(vehicles, approvals, settings);
+    const b = closeBuckets(vehicles, approvals, settings, new Map(rows.map((r) => [r.v.id, r.e])));
     const closeSets = {
       invoiceOpen: new Set(b.pending.ids),
       conditionalCount: b.pendingShipped.count,

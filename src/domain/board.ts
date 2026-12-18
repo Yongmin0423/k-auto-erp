@@ -8,8 +8,6 @@ import type { Approval, Evaluation, IssueCode, Vehicle } from "./types";
 // - 회계 확인 중: 영업이 할 일을 마치고 회계의 확인을 기다리는 차량
 export type DisplayStatus = "shipped" | "approved" | "approvable" | "conditional" | "salesFix" | "accountingCheck" | "blocked";
 
-export const DISPLAY_ORDER: DisplayStatus[] = ["shipped", "approved", "approvable", "conditional", "salesFix", "accountingCheck", "blocked"];
-
 // 각 이슈의 owner(누가 해소하는가)는 rules.ts가 차례에 맞게 정한다.
 // 예) 명의 불일치: 요청 전·반려 후 = 영업, 요청 후 = 회계 / 국내 판매 정정: 회계
 export function displayStatus(v: Vehicle, e: Evaluation, approval?: Approval): DisplayStatus {

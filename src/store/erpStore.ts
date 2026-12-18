@@ -19,7 +19,7 @@ import { can, deniedMessage, ROLE_LABEL, type Action, type Role } from "@/domain
 import type { Approval, ControlSettings, CounterpartyType, SettingsChange, TimelineEvent, Vehicle } from "@/domain/types";
 
 // 시연 기준일. 날짜 이동 버튼으로 기한 알림을 재현한다.
-export const DEMO_START_DATE = "2026-12-17";
+const DEMO_START_DATE = "2026-12-17";
 
 // 상단 시연 도구에서 샘플을 넣고 뺐다는 알림. 차량 작업 화면이 필터와 안내를 맞춘다.
 export const SAMPLES_TOGGLED = "erp:samples-toggled";
@@ -92,6 +92,11 @@ const fresh = () => ({
   timeline: [] as TimelineEvent[],
   lookingUp: [] as string[],
 });
+
+// localStorage에 저장하는 것은 업무 데이터뿐이다. 재조회 중 표시, 초기화 횟수, 처리 함수는 저장하지 않는다.
+type Saved = Pick<ErpState, "role" | "today" | "vehicles" | "approvals" | "settings" | "settingsLog" | "timeline">;
+const savedOf = ({ role, today, vehicles, approvals, settings, settingsLog, timeline }: Saved): Saved =>
+  ({ role, today, vehicles, approvals, settings, settingsLog, timeline });
 
 export const useErpStore = create<ErpState>()(
   persist(
@@ -755,27 +760,9 @@ export const useErpStore = create<ErpState>()(
     {
       name: "k-auto-erp",
       version: 9,
-      migrate: (stored, version) => {
-        if (version !== 7 && version !== 8) return fresh() as unknown as ErpState;
-        // 과거 신규 등록분의 연식 기반 임시 제작일만 지우고 사용자의 작업은 보존한다.
-        const previous = stored as ErpState;
-        const seeds = new Map(generate().map((v) => [v.id, v]));
-        for (const v of previous.vehicles) {
-          const seed = seeds.get(v.id);
-          v.settlement ??= seed?.settlement;
-          if (version !== 7) continue;
-          if (v.registeredAt) v.manufacturedAt = "";
-          if (seed?.purchase.invoiceReview && v.purchase.taxInvoice === "missing") v.purchase.invoiceReview = seed.purchase.invoiceReview;
-        }
-        return previous;
-      },
-      // 재조회 중 표시는 저장하지 않는다.
-      partialize: (s) => {
-        const { lookingUp, resetCount, ...rest } = s;
-        void resetCount;
-        void lookingUp;
-        return rest;
-      },
+      // 저장 형식이 바뀌면(버전이 다르면) 예전 저장본을 고치지 않고 시연 데이터를 새로 만든다.
+      migrate: () => savedOf(fresh()),
+      partialize: (s: ErpState) => savedOf(s),
       // 정적 HTML과 localStorage 상태가 어긋나지 않도록, Providers에서 마운트 후 직접 복원한다.
       skipHydration: true,
     },
