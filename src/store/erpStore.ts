@@ -16,6 +16,7 @@ import { checkRequest, invoiceDueOf, limitUsage } from "@/domain/limit";
 import { exclusionSummary, planApproval } from "@/domain/approval";
 import { awaitingInvoiceReview, evaluate, inputVat, needsManufactureDate, zeroRateEvidence } from "@/domain/rules";
 import { can, deniedMessage, ROLE_LABEL, type Action, type Role } from "@/domain/permissions";
+import type { AlarmAck } from "@/domain/alarms";
 import type { Approval, ControlSettings, CounterpartyType, SettingsChange, TimelineEvent, Vehicle } from "@/domain/types";
 
 // 시연 기준일. 날짜 이동 버튼으로 기한 알림을 재현한다.
@@ -38,12 +39,14 @@ interface ErpState {
   settings: ControlSettings;
   settingsLog: SettingsChange[];
   timeline: TimelineEvent[];
+  alarmAcks: AlarmAck[]; // 알람 '확인함' 기록 (알람 자체는 저장하지 않고 매번 계산한다)
   lookingUp: string[]; // 재조회 중인 차량
 
   setRole: (role: Role) => void;
   addDays: (n: number) => void;
   setToday: (date: string) => void;
   reset: () => void;
+  acknowledgeAlarm: (key: string, title: string, vehicleId?: string) => void;
 
   relookup: (id: string) => Promise<ActionResult>;
   fixSaleType: (id: string) => ActionResult;
@@ -90,13 +93,14 @@ const fresh = () => ({
   settings: { ...DEFAULT_SETTINGS },
   settingsLog: [] as SettingsChange[],
   timeline: [] as TimelineEvent[],
+  alarmAcks: [] as AlarmAck[],
   lookingUp: [] as string[],
 });
 
 // localStorage에 저장하는 것은 업무 데이터뿐이다. 재조회 중 표시, 초기화 횟수, 처리 함수는 저장하지 않는다.
-type Saved = Pick<ErpState, "role" | "today" | "vehicles" | "approvals" | "settings" | "settingsLog" | "timeline">;
-const savedOf = ({ role, today, vehicles, approvals, settings, settingsLog, timeline }: Saved): Saved =>
-  ({ role, today, vehicles, approvals, settings, settingsLog, timeline });
+type Saved = Pick<ErpState, "role" | "today" | "vehicles" | "approvals" | "settings" | "settingsLog" | "timeline" | "alarmAcks">;
+const savedOf = ({ role, today, vehicles, approvals, settings, settingsLog, timeline, alarmAcks }: Saved): Saved =>
+  ({ role, today, vehicles, approvals, settings, settingsLog, timeline, alarmAcks });
 
 export const useErpStore = create<ErpState>()(
   persist(
@@ -161,6 +165,15 @@ export const useErpStore = create<ErpState>()(
         setToday: (today) => set({ today }),
         reset: () => set((s) => ({ ...fresh(), resetCount: s.resetCount + 1 })),
 
+        // 알람 확인은 권한 대상 업무가 아니라 "내가 봤다"는 기록이다. 역할·단계별로 한 번만 남기고,
+        // 감사 때 "누가 언제 이 알람을 봤는가"를 보여주도록 차량 이력에도 남긴다.
+        acknowledgeAlarm: (key, title, vehicleId) => {
+          const { role, alarmAcks } = get();
+          if (alarmAcks.some((a) => a.key === key && a.role === role)) return;
+          set({ alarmAcks: [...alarmAcks, { key, role, at: nowStamp(get().today) }] });
+          log("알람 확인", vehicleId, title);
+        },
+
         // 조회 결과는 Mock: 0.8초 뒤 '이상 없음'으로 돌아온다.
         relookup: async (id) => {
           const denied = guard("relookup");
@@ -172,7 +185,8 @@ export const useErpStore = create<ErpState>()(
           // 기다리는 사이 시연 데이터를 초기화하면 조회 대상이 사라진다.
           if (!before || !get().lookingUp.includes(id)) return { ok: false, message: "재조회가 취소되었습니다." };
           const result = before.lookup.result === "timeout" ? "clear" : before.lookup.result;
-          patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today) } }));
+          const previous = result !== before.lookup.result ? { result: before.lookup.result, checkedAt: before.lookup.checkedAt } : before.lookup.previous;
+          patchVehicle(id, (v) => ({ ...v, lookup: { ...v.lookup, result, checkedAt: nowStamp(get().today), previous } }));
           set((s) => ({ lookingUp: s.lookingUp.filter((x) => x !== id) }));
           const summary = result === "clear" ? "이상 없음" : "변동 없음 (차단 유지)";
           log("재조회", id, `결과: ${summary}`);
@@ -759,7 +773,7 @@ export const useErpStore = create<ErpState>()(
     },
     {
       name: "k-auto-erp",
-      version: 9,
+      version: 10,
       // 저장 형식이 바뀌면(버전이 다르면) 예전 저장본을 고치지 않고 시연 데이터를 새로 만든다.
       migrate: () => savedOf(fresh()),
       partialize: (s: ErpState) => savedOf(s),

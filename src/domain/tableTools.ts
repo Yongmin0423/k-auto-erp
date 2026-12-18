@@ -5,7 +5,7 @@ import { loadDeadlineOf } from "./shipment";
 import type { DisplayStatus } from "./board";
 import type { Approval, ControlSettings, Vehicle } from "./types";
 
-// ① 차량 작업 표에서 찾고 거르는 도구. 규칙·숫자 계산과 무관하게 보이는 행만 고른다.
+// 차량 작업 표에서 찾고 거르는 도구. 규칙·숫자 계산과 무관하게 보이는 행만 고른다.
 
 // 입력칸 하나로 차량 ID, VIN(끝자리), 차종, 매입처, 바이어를 찾는다. 대소문자·공백 무시.
 export function matchesQuery(v: Vehicle, q: string): boolean {

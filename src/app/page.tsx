@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { can, isAccountingView } from "@/domain/permissions";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ApproveDialog } from "@/components/ApproveDialog";
 import { BlListDialog } from "@/components/BlListDialog";
 import { PurchaseDialog } from "@/components/PurchaseDialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useBoard, type DisplayStatus, type Row } from "@/components/useBoard";
 import { VehicleDrawer } from "@/components/VehicleDrawer";
+import { openAlarms } from "@/components/AlarmCenter";
 import { ShipNote } from "@/components/ShipmentInfo";
 import { BUYERS } from "@/data/generate";
 import {
@@ -101,7 +103,26 @@ function AccountingAction({ row, open }: { row: Row; open: () => void }) {
   );
 }
 
-// ① 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
+// 차량 작업 화면: 차량 한 대를 다루는 모든 일 (매입·영업·회계 공통)
+// 알람 센터의 [차량 열기]처럼 다른 곳에서 /?vehicle=V-007로 들어오면 그 차량 상세를 연다.
+// 연 뒤에는 주소에서 지워, 같은 차량을 다시 열어도 동작하게 한다.
+function OpenFromQuery({ open }: { open: (id: string) => void }) {
+  const id = useSearchParams().get("vehicle");
+  const router = useRouter();
+  useEffect(() => {
+    if (!id) return;
+    open(id);
+    router.replace("/", { scroll: false });
+  }, [id, open, router]);
+  return null;
+}
+
+const alarmLink = (
+  <button onClick={openAlarms} className="ml-1 font-medium underline">
+    알람 센터에서 보기 →
+  </button>
+);
+
 export default function VehicleWorkPage() {
   const role = useErpStore((s) => s.role);
   const settings = useErpStore((s) => s.settings);
@@ -247,6 +268,9 @@ export default function VehicleWorkPage() {
 
   return (
     <div className="space-y-4">
+      <Suspense>
+        <OpenFromQuery open={setOpenId} />
+      </Suspense>
       {isAcc && (
         <section className="rounded-lg border border-slate-200 bg-white p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -446,12 +470,14 @@ export default function VehicleWorkPage() {
               <br />
               <b>신규 조건부 승인을 멈췄습니다.</b> 일반 승인과 세금계산서
               매칭은 계속됩니다. 연체 건이 모두 매칭되면 자동으로 풀립니다.
+              {alarmLink}
             </div>
           )}
           {deadlines.dueSoon.length > 0 && (
             <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
               ⏰ 세금계산서 수취 기한 3일 이내 {deadlines.dueSoon.length}건
               (기한 {deadlines.dueSoon[0].due}) · 매입처에 발행을 요청하세요.
+              {alarmLink}
             </div>
           )}
           {loads.overdue.length > 0 && (
@@ -459,12 +485,14 @@ export default function VehicleWorkPage() {
               ⛔ 적재 기한 경과 {loads.overdue.length}대 (승인됐지만 수리 후
               30일 안에 싣지 못함 · 기한 {loads.overdue[0].due}부터) · 적재기한
               연장 승인 또는 재신고 전까지 영세율 신고 준비를 보류합니다.
+              {alarmLink}
             </div>
           )}
           {loads.dueSoon.length > 0 && (
             <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
               🚢 적재 기한 7일 이내 {loads.dueSoon.length}대 (가장 빠른 기한{" "}
               {loads.dueSoon[0].due}) · 배편을 확인하세요.
+              {alarmLink}
             </div>
           )}
         </div>

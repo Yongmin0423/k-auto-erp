@@ -4,7 +4,7 @@ import { invoiceDueOf } from "./limit";
 import { awaitingInvoiceReview, evaluate, inputVat, specialPendingReasons, unverifiedDocsOf, zeroRateEvidence } from "./rules";
 import type { Approval, ControlSettings, Evaluation, SettingsChange, TimelineEvent, Vehicle } from "./types";
 
-// ③ 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
+// 부가세 마감: 회계 팀장의 네 가지 질문 중 2~4번에 답한다.
 //   2. 부가세가 새지 않나?        → 매입세액: 공제 대상 / 증빙 미매칭 / 공제 제외
 //   3. 매입·매출 짝이 맞나?       → 영세율 매출: 수출신고 근거 확인 / 근거 미확정
 //   4. 감사 때 설명할 수 있나?    → 예외 처리 내역 (누가·언제·무슨 근거로)
@@ -77,7 +77,7 @@ export interface CardLine {
 }
 export type CardKey = "deductible" | "pending" | "excluded" | "r2";
 
-// 금액 집계. ① 화면의 회계 필터와 ③ 부가세 마감이 같은 차량 집합을 쓰도록 이 함수 하나로 계산한다.
+// 금액 집계. 차량 작업 화면의 회계 필터와 부가세 마감이 같은 차량 집합을 쓰도록 이 함수 하나로 계산한다.
 // 이미 판정한 결과(evaluations)를 넘기면 다시 판정하지 않고 그대로 쓴다. 같은 입력이면 결과는 같다.
 export function closeBuckets(vehicles: Vehicle[], approvals: Approval[], settings: ControlSettings,
   evaluations?: ReadonlyMap<string, Evaluation>) {

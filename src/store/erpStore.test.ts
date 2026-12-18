@@ -573,8 +573,11 @@ test("재조회는 결과를 돌려주고, 조회 실패는 이상 없음으로 
     };
     expect(await run(timeout)).toEqual({ ok: true, message: `${timeout} 재조회 결과: 이상 없음` });
     expect(vehicle(timeout).lookup.result).toBe("clear");
+    // 결과가 바뀌면 직전 조회를 남긴다 (알람 해소 기록용). 바뀌지 않으면 남기지 않는다.
+    expect(vehicle(timeout).lookup.previous).toEqual({ result: "timeout", checkedAt: "2026-12-17 09:12" });
     expect(await run(stolen)).toEqual({ ok: true, message: `${stolen} 재조회 결과: 변동 없음 (차단 유지)` });
     expect(ship(stolen)).toBe("blocked");
+    expect(vehicle(stolen).lookup.previous).toBeUndefined();
     expect(state().lookingUp).toEqual([]);
 
     // 기다리는 사이 초기화하면 조회는 취소로 끝난다
@@ -585,6 +588,20 @@ test("재조회는 결과를 돌려주고, 조회 실패는 이상 없음으로 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("알람 확인은 역할·단계별로 한 번만 기록되고 차량 이력에 남는다", () => {
+  state().setRole("accounting");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  expect(state().alarmAcks).toEqual([{ key: "stolen:V-001@critical", role: "accounting", at: expect.stringMatching(/^2026-12-17 /) }]);
+  state().setRole("sales");
+  state().acknowledgeAlarm("stolen:V-001@critical", "V-001 도난 신고 차량", "V-001");
+  expect(state().alarmAcks.map((a) => a.role)).toEqual(["accounting", "sales"]);
+  // 이력은 최신순
+  expect(state().timeline.filter((t) => t.action === "알람 확인" && t.vehicleId === "V-001").map((t) => t.role)).toEqual(["영업", "회계"]);
+  state().reset();
+  expect(state().alarmAcks).toEqual([]);
 });
 
 // ── 권한 표 (domain/permissions.ts) ─────────────────────────────
