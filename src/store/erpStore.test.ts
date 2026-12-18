@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test, vi } from "vitest";
 import { EXAMPLE_VINS } from "@/data/mockIntake";
 import { mockInvoice } from "@/data/mockInvoice";
 import { displayStatus, needsAccounting, rejectionOf } from "@/domain/board";
-import { BASE_DOCS, OWNERSHIP_DOCS } from "@/domain/checklist";
+import { BASE_DOCS, OWNERSHIP_DOCS, ownerRequestBlock, ownershipChecklist } from "@/domain/checklist";
 import { compareInvoice } from "@/domain/invoiceMatch";
 import { can, deniedMessage, PERMISSIONS, type Action, type Role } from "@/domain/permissions";
 import { limitUsage } from "@/domain/limit";
@@ -345,6 +345,42 @@ test("V-156 명의 반려는 지정한 서류를 교체하고 다시 요청한 �
   for (const name of OWNERSHIP_DOCS.proxy) expect(state().verifyDoc(id, name).ok).toBe(true);
   expect(state().confirmOwner(id).ok).toBe(true);
   expect(state().timeline.some(t => t.action === "서류 교체" && t.detail?.includes(doc))).toBe(true);
+});
+
+// 명의 서류의 상태(누락·교체 요청·반려)마다 검토 요청 안내와 판정 근거가 어떻게 보이는지 고정한다.
+// 누락은 "올려 주세요", 교체 요청·반려는 각각의 안내를 내고, 근거에서는 셋 다 ❌로 센다.
+test("명의 서류 상태별로 검토 요청 안내와 판정 근거 표시가 정해져 있다", () => {
+  const ownerEvidence = (id: string) =>
+    evaluate(vehicle(id), state().settings, state().vehicles).issues.find(i => i.code === "OWNER_MISMATCH")?.evidence[0];
+
+  // 누락: V-102 법인 인감증명서
+  expect(ownerRequestBlock(vehicle("V-102"))).toBe("먼저 올려 주세요 · 법인 인감증명서");
+  expect(ownerEvidence("V-102")).toBe("필수 서류 2/3: ❌ 법인 인감증명서 · ✅ 사업자등록증 · ✅ 위임장");
+
+  // 모두 첨부: 요청을 막지 않는다
+  expect(ownerRequestBlock(vehicle("V-156"))).toBeUndefined();
+  expect(ownerEvidence("V-156")).toBe("필수 서류 3/3: ✅ 위임장 · ✅ 소유자 인감증명서 · ✅ 대리인 신분증");
+
+  // 회계 반려: 반려한 서류를 교체하라고 안내하고, 근거에서는 빠진 것으로 센다
+  state().setRole("accounting");
+  expect(state().rejectOwner("V-156", "서명 누락", "위임장").ok).toBe(true);
+  expect(ownerRequestBlock(vehicle("V-156"))).toBe("위임장 교체 후 다시 요청할 수 있습니다.");
+  expect(ownerEvidence("V-156")).toBe("필수 서류 2/3: ❌ 위임장 · ✅ 소유자 인감증명서 · ✅ 대리인 신분증");
+
+  // 영업 교체 요청: 새 사본을 올리라고 안내하고, 근거에서는 빠진 것으로 센다
+  expect(state().verifyDoc("V-159", "위임장").ok).toBe(true);
+  state().setRole("sales");
+  expect(state().requestDocReplacement("V-159", "위임장", "다른 사본").ok).toBe(true);
+  expect(ownerRequestBlock(vehicle("V-159"))).toBe("교체를 요청한 명의 서류의 새 사본을 올려 주세요.");
+  expect(ownerEvidence("V-159")).toBe("필수 서류 2/3: ❌ 위임장 · ✅ 소유자 인감증명서 · ✅ 대리인 신분증");
+
+  // 같은 상태를 판정 함수로 보면: 파일은 있지만(첨부) 근거로 쓸 수 없고(무효) 확인도 풀렸다
+  expect(ownershipChecklist(vehicle("V-159"))).toMatchObject({
+    notAttached: [],
+    invalid: ["위임장"],
+    unverified: ["위임장", "소유자 인감증명서", "대리인 신분증"],
+  });
+  expect(ownershipChecklist(vehicle("V-102"))).toMatchObject({ notAttached: ["법인 인감증명서"], invalid: ["법인 인감증명서"] });
 });
 
 test("V-005 회계의 교체 요청은 기존 권한과 승인 후 잠금을 유지한다", () => {

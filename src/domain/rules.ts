@@ -1,4 +1,4 @@
-import { activeOwnerReview, ownerReplacementPending, baseDocuments, BASE_DOCS, COUNTERPARTY_LABEL, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "./checklist";
+import { activeOwnerReview, ownerReplacementPending, baseDocuments, BASE_DOCS, COUNTERPARTY_LABEL, OWNERSHIP_REASON_LABEL, ownershipChecklist } from "./checklist";
 import { invoiceDueDate, monthsBetween, won } from "./format";
 import type { ControlSettings, Evaluation, Issue, ShipStatus, Vehicle } from "./types";
 
@@ -223,8 +223,9 @@ function review(v: Vehicle): Issue[] {
   // 명의 불일치 (리스·렌트는 hardGate에서 차단)
   if (p.counterpartyName !== p.registeredOwner && p.ownerType !== "leaseCapital" && !p.ownerConfirmed) {
     const reason = p.ownershipReason ?? "proxy";
-    const docs = OWNERSHIP_DOCS[reason];
-    const have = docs.filter((d) => p.documents.find((x) => x.name === d && x.status !== "missing" && x.status !== "returned"));
+    // 근거에는 "지금 쓸 수 있는 서류"만 ✅로 센다. 교체 요청을 받은 사본은 ❌다.
+    const { required: docs, invalid } = ownershipChecklist(v);
+    const have = docs.filter((d) => !invalid.includes(d));
     out.push({
       code: "OWNER_MISMATCH",
       level: "review",

@@ -1,4 +1,4 @@
-import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isBaseDoc, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, isAttached, isBaseDoc, isVerified, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { can } from "@/domain/permissions";
 import { dday } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
@@ -35,8 +35,8 @@ export function PurchaseDocuments({ v, locked, openDoc, notify }: {
   const basic = baseDocuments(v);
   const extra = p.documents.filter(d => !isBaseDoc(v, d.name));
   const docs = [...basic, ...extra];
-  const attached = docs.filter(d => d.status !== "missing").length;
-  const checked = docs.filter(d => d.status === "verified").length;
+  const attached = docs.filter(isAttached).length;
+  const checked = docs.filter(isVerified).length;
 
   function group(title: string, reason: string, items: DocItem[]) {
     return (

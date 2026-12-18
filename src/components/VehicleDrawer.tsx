@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { can } from "@/domain/permissions";
-import { activeOwnerReview, ownerRequestBlock, OWNERSHIP_DOCS, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
+import { activeOwnerReview, isAttached, ownerRequestBlock, ownershipChecklist, ownershipDocs, OWNERSHIP_REASON_LABEL } from "@/domain/checklist";
 import { addDays, addHoursStamp, dday, usd, won } from "@/domain/format";
 import { invoiceDueOf } from "@/domain/limit";
 import { LOOKUP_LABEL, OWNER_LABEL, SALE_TYPE_LABEL } from "@/domain/labels";
@@ -574,23 +574,19 @@ function IssueCard({
     );
   } else if (issue.code === "OWNER_MISMATCH") {
     const reason = v.purchase.ownershipReason ?? "proxy";
-    const docs = OWNERSHIP_DOCS[reason];
+    const { items, unverified } = ownershipChecklist(v);
     const review = v.purchase.ownerReview;
     const activeReview = activeOwnerReview(v);
     const requestBlock = ownerRequestBlock(v);
-    const unverified = docs.filter(
-      (d) => v.purchase.documents.find((x) => x.name === d)?.status !== "verified",
-    );
     actions = (
       <div className="space-y-2">
         <div className="rounded bg-white/70 p-2 text-xs">
           <div className="mb-1 font-medium">
             체크리스트 · {OWNERSHIP_REASON_LABEL[reason]}
           </div>
-          {docs.map((d) => {
-            const has = v.purchase.documents.find(
-              (x) => x.name === d && x.status !== "missing",
-            );
+          {items.map(({ name: d, doc }) => {
+            // 교체 요청을 받은 사본도 파일은 있으므로 열어볼 수 있게 둔다. 아이콘은 ❌다.
+            const has = isAttached(doc) ? doc : undefined;
             return (
               <div key={d}>
                 {has?.status === "verified" ? "✅" : has?.status === "uploaded" ? "📎" : "❌"}{" "}
@@ -714,7 +710,7 @@ function IssueCard({
       {ask && (
         <ReasonDialog
           {...REASON_DIALOG[ask]}
-          documents={ask === "rejectOwner" ? OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"] : undefined}
+          documents={ask === "rejectOwner" ? ownershipDocs(v) : undefined}
           onClose={() => setAsk(null)}
           onConfirm={(reason, docName) => {
             if (ask === "rejectInvoice" || ask === "requestInvoice") {

@@ -10,7 +10,7 @@ import { mockDeclaration, mockDocumentCheck, mockLookup } from "@/data/mockIntak
 import { mockBlList } from "@/data/mockShipment";
 import { loadDeadlineOf, taxPeriodOf } from "@/domain/shipment";
 import { canConfirmPurchase, invoiceProblems, missingPurchaseFields, nextVehicleId, vehicleFromPurchase, vinProblem, type InvoiceDraft, type PurchaseForm } from "@/domain/intake";
-import { activeOwnerReview, ownerReplacementPending, baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, DEFAULT_SETTINGS, isBaseDoc, ownerRequestBlock, OWNERSHIP_DOCS } from "@/domain/checklist";
+import { activeOwnerReview, ownerReplacementPending, baseDocuments, canVerifyDoc, COUNTERPARTY_LABEL, DEFAULT_SETTINGS, isAttached, isBaseDoc, ownerRequestBlock, ownershipChecklist, ownershipDocs } from "@/domain/checklist";
 import { addDays as shiftDate, addHoursStamp, nowStamp, won } from "@/domain/format";
 import { checkRequest, invoiceDueOf, limitUsage } from "@/domain/limit";
 import { exclusionSummary, planApproval } from "@/domain/approval";
@@ -288,14 +288,12 @@ export const useErpStore = create<ErpState>()(
           const denied = guard("confirmOwner");
           if (denied) return denied;
           const v = get().vehicles.find((x) => x.id === id)!;
-          const docs = OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"];
           if (!activeOwnerReview(v) || locked(v)) {
             return { ok: false, message: "영업의 검토 요청 후 확인할 수 있습니다." };
           }
-          const missing = docs.filter((d) => !v.purchase.documents.find((x) => x.name === d && x.status !== "missing"));
-          if (missing.length) return { ok: false, message: `체크리스트 서류가 없습니다: ${missing.join(", ")}` };
+          const { required: docs, notAttached, unverified } = ownershipChecklist(v);
+          if (notAttached.length) return { ok: false, message: `체크리스트 서류가 없습니다: ${notAttached.join(", ")}` };
           // 서류마다 열어서 원본 대조(verifyDoc)를 끝낸 뒤에만 명의를 확인한다. 버튼 하나로 일괄 '확인 완료' 처리하지 않는다.
-          const unverified = docs.filter((d) => v.purchase.documents.find((x) => x.name === d)?.status !== "verified");
           if (unverified.length) return { ok: false, message: `먼저 서류를 열어 원본을 대조하세요: ${unverified.join(", ")}` };
           patchVehicle(id, (x) => {
             x.purchase.ownerConfirmed = true;
@@ -311,8 +309,8 @@ export const useErpStore = create<ErpState>()(
           const v = get().vehicles.find(x => x.id === id);
           const review = v && activeOwnerReview(v);
           if (!v || locked(v) || !review || !reason.trim() ||
-              !OWNERSHIP_DOCS[v.purchase.ownershipReason ?? "proxy"].includes(docName) ||
-              !v.purchase.documents.some(d => d.name === docName && d.status !== "missing")) {
+              !ownershipDocs(v).includes(docName) ||
+              !isAttached(v.purchase.documents.find(d => d.name === docName))) {
             return { ok: false, message: "검토 중인 명의 서류와 반려 사유를 확인하세요." };
           }
           const at = nowStamp(get().today);
@@ -397,7 +395,7 @@ export const useErpStore = create<ErpState>()(
           if (!v || !doc || locked(v) || doc.status === "verified") {
             return { ok: false, message: "영업은 승인 전 미첨부·확인 전·반려 서류만 올릴 수 있습니다." };
           }
-          const replace = doc.status !== "missing";
+          const replace = isAttached(doc);
           const revision = replace ? (doc.revision ?? 1) + 1 : 1;
           patchVehicle(id, x => {
             const p = x.purchase;
