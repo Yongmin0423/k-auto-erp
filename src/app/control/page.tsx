@@ -89,7 +89,7 @@ export default function ControlPage() {
                   ))}
                 </select>
                 <span className="mt-1 block text-xs text-slate-500">
-                  세금계산서 없이 나간 차량의 매입세액 합계 상한입니다. 세금계산서가 끝내 오지 않을 때 회사가 잃을 수 있는 최대 금액입니다.
+                  조건부로 선적 승인한 차량 중 아직 세금계산서가 매칭되지 않은 매입세액의 합계 상한입니다. 매칭이 완료되면 해당 금액만큼 한도가 복구됩니다.
                 </span>
               </label>
               <label className="block">
